@@ -46,7 +46,7 @@ git clone https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS.git
 1. Open the [NAR workflow](example_workflows/LongCat-AudioDiT2_NAR.json), or connect **LongCat AudioDiT2 Load Model** to **LongCat AudioDiT2 TTS & Voice Clone** and then **Preview Audio**.
 2. Start with **NFT BF16** for voice matching or **DMDR** for fast previews. The checkpoint determines the sampler. NFT uses upstream APG guidance 4.0 on a 16-point time grid. DMDR uses its trained two-pass schedule.
 3. Enable `download_if_missing` to fetch the selected checkpoint on first use. Leave it off for strictly local loading.
-4. Enter text and queue. Leave the reference inputs empty for text-only generation. For cloning, connect a clear 3–15 second recording and enter its exact transcript. Use a voice you have permission to clone.
+4. Enter text and queue. Leave the reference inputs empty for text-only generation. For cloning, start with one clear 3–8 second phrase and enter its exact transcript. If the model repeats part of the recording, shorten the clip at a natural pause and trim the transcript to match. Use a voice you have permission to clone.
 5. Set `duration_seconds` to 0 to estimate speaking time or choose a target duration for the new speech. The reference and speech share 60 seconds. Split long scripts into shorter turns. Seed 0 generates a new random seed on each run.
 
 For dialogue, connect the same loader to **LongCat AudioDiT2 Multi-Speaker TTS**. Choose 2–10 speakers, connect each recording and transcribe each clip. Use one tag per turn. Untagged continuation lines stay with the preceding speaker.
@@ -123,7 +123,9 @@ Start with 16 steps and guidance 4.0. Use CFG for text or APG for cloning. The d
 
 ## Verification
 
-CPU checks used ComfyUI 0.50.0, Comfy Kitchen 0.2.45, PyTorch 2.10.0 and Transformers 5.22.0. All four converted models generated 24 kHz speech. These checks used CPU dequantization for INT8. GPU kernels and dynamic VRAM management still need hardware testing.
+All four checkpoints generated 24 kHz speech on CPU and on an RTX 5090 with ComfyUI's dynamic model patcher and AIMDO active. The test environment used ComfyUI 0.50.0, Comfy Kitchen 0.2.45, PyTorch 2.10.0 and Transformers 5.22.0.
+
+For one 15-second voice-cloning request, a CUDA trace at the Comfy Kitchen operator boundary recorded 640 INT8 ConvRot calls for DMDR and 9,600 for NFT. Both used group size 256. BF16 was faster on this GPU in the warm runs. INT8 reduces the checkpoint size, and its speed depends on hardware and workload. The default CPU path dequantized weights per layer.
 
 Use the ComfyUI Python environment. For a clone outside `custom_nodes`, set `COMFY_ROOT` to your ComfyUI source folder before running the tests. Pytest is only needed for development.
 

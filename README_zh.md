@@ -87,7 +87,7 @@ python tools/convert_nar.py /path/to/dmdr ../../models/audiodit2/LongCat-AudioDi
 [speaker_2]: 好啊，我去拿件外套。
 ```
 
-节点逐轮生成后拼接，`pause_after_speaker` 控制轮次间的停顿，默认 0.4 秒。每轮单独计算时长上限。参考音频建议选用 3–15 秒清晰的人声，节点会混为单声道、重采样并将峰值归一化至 −6 dBFS。
+节点逐轮生成后拼接，`pause_after_speaker` 控制轮次间的停顿，默认 0.4 秒。每轮单独计算时长上限。建议先用 3–8 秒清晰、完整的短句作为参考音频。若生成结果重复了参考内容，可在自然停顿处缩短录音并同步修改原文。节点会混为单声道、重采样并将峰值归一化至 −6 dBFS。
 
 ## 继续使用初代 AudioDiT
 
@@ -105,6 +105,6 @@ python tools/convert_nar.py /path/to/dmdr ../../models/audiodit2/LongCat-AudioDi
 - 开启 `keep_model_loaded` 可在两次生成之间复用卸载到 CPU 的模型。关闭后，运行结束即清除插件缓存。
 - 插件已内置 [UMT5 分词器](https://huggingface.co/google/umt5-base)，可直接离线使用。模型目录或 `models/audiodit/umt5-base-tokenizer/` 中已有的完整分词器会优先使用。
 
-四个 AudioDiT2 模型均通过了 CPU 实测，可生成 24 kHz 语音。INT8 测试使用 CPU 逐层反量化，GPU 内核和动态显存管理仍待硬件验证。
+四个 AudioDiT2 模型均在 CPU 和 RTX 5090 上生成了 24 kHz 语音。GPU 实测开启了 AIMDO 和 ComfyUI 动态显存管理。以一次 15 秒的音色克隆为例，在 Comfy Kitchen 算子入口记录到 DMDR 调用 640 次 INT8 ConvRot，NFT 调用 9,600 次，分组大小均为 256。在这张显卡上，预热后 BF16 更快。INT8 文件更小，实际速度取决于硬件和工作负载。CPU 默认逐层反量化权重。
 
 [初代工作流截图](example_workflows/LongCat-AudioDIT-TTS_example_workflow.png) · [AudioDiT 源码](https://github.com/meituan-longcat/LongCat-AudioDiT) · [AudioDiT2 源码](https://github.com/meituan-longcat/LongCat-AudioDiT2) · [MIT 许可证](LICENSE)
