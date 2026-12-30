@@ -34,6 +34,7 @@ class NARGenerator(nn.Module):
         self.distill_steps = hparams.get("dmdr", {}).get("dmd_distill_steps", 2)
         if self.distilled and self.distill_steps < 1:
             raise ValueError("Distilled NAR needs at least one sampling step")
+        self.sampling_steps = self.distill_steps if self.distilled else 15
 
     def forward(self, text, lengths, prompt, duration, rng, callback):
         frames = torch.arange(duration, device=text.device)
@@ -67,7 +68,7 @@ class NARGenerator(nn.Module):
         prompt_noise = state * prompt_mask
         empty_prompt = torch.zeros_like(prompt)
         empty_text = torch.zeros_like(text)
-        times = torch.linspace(0, 1, 16, device=text.device)
+        times = torch.linspace(0, 1, self.sampling_steps + 1, device=text.device)
         momentum = 0.0
         for i, (t, end) in enumerate(zip(times[:-1], times[1:])):
             prompt_target = prompt_noise * (1 - t) + prompt * t

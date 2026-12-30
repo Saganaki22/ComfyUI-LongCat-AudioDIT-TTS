@@ -166,7 +166,7 @@ if _V3:
                     IO.Int.Input(
                         "steps",
                         default=16, min=4, max=64, step=1,
-                        tooltip="Number of ODE Euler steps. More = better quality but slower.",
+                        tooltip="Time points per turn. The sampler runs one fewer Euler update (16 gives 15).",
                     ),
                     IO.Float.Input(
                         "guidance_strength",
@@ -308,7 +308,7 @@ else:
                     }),
                     "steps": ("INT", {
                         "default": 16, "min": 4, "max": 64, "step": 1,
-                        "tooltip": "Number of ODE Euler steps.",
+                        "tooltip": "Time points per turn. The sampler runs one fewer Euler update (16 gives 15).",
                     }),
                     "guidance_strength": ("FLOAT", {
                         "default": 4.0, "min": 0.0, "max": 10.0, "step": 0.5,

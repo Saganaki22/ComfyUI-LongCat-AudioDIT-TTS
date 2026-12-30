@@ -29,7 +29,9 @@ def test_v1_reproducible_and_unmasked(monkeypatch):
     args = dict(input_ids=torch.tensor([[4, 5, 1]]), attention_mask=torch.ones(1, 3).long(),
                 duration=0, steps=4, seed=41)
     before = torch.get_rng_state()
-    result = model(**args)
+    updates = []
+    result = model(**args, callback=lambda step, total: updates.append((step, total)))
+    assert updates == [(1, 3), (2, 3), (3, 3)]
     assert result.waveform.shape == (1, 4)
     assert record.call_args.kwargs["attn_mask"] is None
     assert torch.equal(before, torch.get_rng_state())

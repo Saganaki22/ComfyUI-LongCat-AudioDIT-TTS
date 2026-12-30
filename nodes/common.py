@@ -1,18 +1,23 @@
-"""Shared v1 validation, reference preprocessing and synthesis."""
+"""Shared generation progress, validation, reference preprocessing and v1 synthesis."""
 
 import logging
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 
 import torch
+from tqdm import tqdm
 
 from . import loader
 from .model_cache import use_model
 
 try:
+    from comfy import utils as comfy_utils
     from comfy.model_management import throw_exception_if_processing_interrupted
     from comfy.utils import ProgressBar
 except ImportError:
+    comfy_utils = None
     ProgressBar = None
     throw_exception_if_processing_interrupted = None
 
@@ -23,6 +28,34 @@ logger = logging.getLogger("LongCatAudioDiT")
 def check_interrupt():
     if throw_exception_if_processing_interrupted is not None:
         throw_exception_if_processing_interrupted()
+
+
+@contextmanager
+def generation_progress(label, steps_per_turn, turns):
+    """Keep one terminal timer and one ComfyUI progress bar for the full script."""
+    total = turns * steps_per_turn
+    ui = ProgressBar(total) if ProgressBar else None
+    with tqdm(
+        total=total, desc=label, unit="step", dynamic_ncols=True, leave=True,
+        disable=not getattr(comfy_utils, "PROGRESS_BAR_ENABLED", True),
+        mininterval=0, miniters=1,
+        bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed_s:.3f}s<{remaining}, {rate_fmt}]",
+    ) as cli:
+        current = 0
+
+        def update(turn, step, count):
+            nonlocal current
+            check_interrupt()
+            current = turn * count + step
+            if ui:
+                ui.update_absolute(current, turns * count)
+            if current < total:
+                cli.update(current - cli.n)
+
+        yield update
+        # close() renders 100% once, after decoding and CPU transfer. On failure
+        # or cancellation, leave the last partial line instead.
+        cli.n = current
 
 
 def validate_model(model_path):
@@ -124,10 +157,9 @@ def synthesize(
     valid = validate_model(model_path)
     if valid is not True:
         raise ValueError(valid)
-    pbar = ProgressBar(len(turns) + 1) if ProgressBar else None
     with use_model(
         model_path, device, dtype, attention, keep_model_loaded, clone=bool(references)
-    ) as (model, tokenizer):
+    ) as (model, tokenizer), generation_progress("LongCat AudioDiT", steps - 1, len(turns)) as progress:
         check_interrupt()
         sr = model.config.sampling_rate
         prompts = {i: ref.prepare(sr) for i, ref in references.items()}
@@ -138,8 +170,6 @@ def synthesize(
             )
             for i, line in turns
         ]
-        if pbar:
-            pbar.update(1)
         parts = []
         pause = torch.zeros(int(pause_after_speaker * sr), dtype=torch.float32)
         base_seed = seed or secrets.randbelow(2**31 - 1) + 1
@@ -160,6 +190,7 @@ def synthesize(
                     cfg_strength=guidance_strength,
                     guidance_method=guidance_method,
                     seed=base_seed + index,
+                    callback=partial(progress, index),
                 )
             wav = output.waveform.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
             if not wav.numel() or not torch.isfinite(wav).all():
@@ -167,6 +198,4 @@ def synthesize(
             if index and pause.numel():
                 parts.append(pause)
             parts.append(wav)
-            if pbar:
-                pbar.update(1)
         return {"waveform": torch.cat(parts).reshape(1, 1, -1), "sample_rate": sr}

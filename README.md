@@ -10,7 +10,7 @@
     <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16"><img src="https://img.shields.io/badge/AudioDiT%20v1-BF16-orange" alt="AudioDiT v1 BF16"></a>
     <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8"><img src="https://img.shields.io/badge/AudioDiT%20v1-FP8-purple" alt="AudioDiT v1 FP8"></a>
     <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-    <img src="https://img.shields.io/badge/version-0.2.1-blue" alt="Version">
+    <img src="https://img.shields.io/badge/version-0.2.2-blue" alt="Version">
   </p>
 </div>
 
@@ -19,7 +19,11 @@
 
 Generate English or Chinese speech as mono **24 kHz ComfyUI AUDIO**. Use [AudioDiT2 NAR 3.5B](https://github.com/meituan-longcat/LongCat-AudioDiT2) or the three original [AudioDiT](https://github.com/meituan-longcat/LongCat-AudioDiT) nodes. Existing workflows keep their node IDs.
 
-**New in v0.2.1** · Turn on `cuda_graphs` in **LongCat AudioDiT2 Load Model** to speed up NFT and repeated DMDR generations on NVIDIA GPUs. The switch defaults to off, keeping ComfyUI's normal memory management and AIMDO where available. [See the RTX 5090 benchmarks](#benchmarks).
+**New in v0.2.2** · Watch generation in the ComfyUI terminal. A persistent `tqdm` line shows sampling progress, elapsed seconds, estimated time remaining and speed. The final time includes decoding and excludes model loading. Dialogue uses one bar for the whole script. ComfyUI's progress display and cancellation still work.
+
+DMDR counts 2 updates per turn and NFT counts 15. Original AudioDiT uses the `steps` setting for time points, so the default 16 points give 15 Euler updates. Changing the progress display leaves the sampling schedules unchanged.
+
+**CUDA graphs (v0.2.1)** · Turn on `cuda_graphs` in **LongCat AudioDiT2 Load Model** to speed up NFT and repeated DMDR generations on NVIDIA GPUs. The switch defaults to off, keeping ComfyUI's normal memory management and AIMDO where available. [See the RTX 5090 benchmarks](#benchmarks).
 
 ## AudioDiT2 nodes
 

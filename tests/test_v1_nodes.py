@@ -65,6 +65,25 @@ def test_short_text_and_seed(backend, monkeypatch):
     assert backend.model.call_args.kwargs["prompt_audio"] is None
 
 
+def test_v1_reports_euler_updates_and_keeps_terminal_line(backend, monkeypatch, capsys):
+    monkeypatch.setattr(common, "comfy_utils", SimpleNamespace(PROGRESS_BAR_ENABLED=True))
+    bar = Mock()
+    monkeypatch.setattr(common, "ProgressBar", lambda total: bar)
+
+    def sample(**kwargs):
+        count = kwargs["steps"] - 1
+        for i in range(count):
+            kwargs["callback"](i + 1, count)
+        return SimpleNamespace(waveform=torch.ones(1, 5))
+
+    backend.model.side_effect = sample
+    LongCatTTS().generate(text="Unprinted text", **OPTIONS)
+    output = capsys.readouterr().err
+    assert output.endswith("\n") and "Unprinted text" not in output
+    assert "LongCat AudioDiT" in output and "3/3" in output.splitlines()[-1]
+    assert bar.update_absolute.call_args_list == [call(i, 3) for i in range(1, 4)]
+
+
 def test_reference_normalization_and_duration(backend):
     wav = torch.tensor([[[-0.8, 0.2, 0.1], [-0.6, 0.5, 0.1]]], requires_grad=True)
     ref = {"waveform": wav, "sample_rate": 24000}

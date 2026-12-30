@@ -3,6 +3,7 @@
 import math
 import secrets
 import unicodedata
+from functools import partial
 
 import torch
 
@@ -95,32 +96,30 @@ def _render(bundle, turns, references, seed, seconds=0.0, pause=0.0):
                 raise ValueError(f"Turn {index} would exceed the estimated 60-second limit including "
                                  "the reference. Split the text or use a shorter reference.")
     model = v2_loader.activate(bundle)
-    bar = common.ProgressBar(len(turns)) if common.ProgressBar else None
+    variant = "DMDR" if model.generator.distilled else "NFT"
     seed = seed or secrets.randbelow(SEED["max"]) + 1
     parts = []
-    for index, (speaker, text) in enumerate(turns):
-        common.check_interrupt()
-        wav, transcript = references.get(speaker, (None, None))
-        # Upstream supplies a separator for , . ? ! only. Do not join two Latin words.
-        if transcript and _word_char(transcript[-1]) and _word_char(text[0]):
-            transcript += " "
-
-        def progress(step, total):
+    with common.generation_progress(
+        f"LongCat AudioDiT2 {variant}", model.generator.sampling_steps, len(turns)
+    ) as progress:
+        for index, (speaker, text) in enumerate(turns):
             common.check_interrupt()
-            if bar:
-                bar.update_absolute(index * total + step, len(turns) * total)
-
-        result = model.synthesize(
-            text, tokenizer=bundle.tokenizer, prompt_audio=wav, prompt_text=transcript,
-            seed=seed + index, target_seconds=seconds or None, callback=progress, device=bundle.device,
-        )
-        common.check_interrupt()
-        audio = result.waveform.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
-        if not audio.numel() or not torch.isfinite(audio).all() or result.sample_rate != SAMPLE_RATE:
-            raise RuntimeError("AudioDiT2 returned invalid audio. Verify the checkpoint and precision.")
-        if index and pause:
-            parts.append(torch.zeros(round(pause * SAMPLE_RATE), dtype=torch.float32))
-        parts.append(audio)
+            wav, transcript = references.get(speaker, (None, None))
+            # Upstream supplies a separator for , . ? ! only. Do not join two Latin words.
+            if transcript and _word_char(transcript[-1]) and _word_char(text[0]):
+                transcript += " "
+            result = model.synthesize(
+                text, tokenizer=bundle.tokenizer, prompt_audio=wav, prompt_text=transcript,
+                seed=seed + index, target_seconds=seconds or None,
+                callback=partial(progress, index), device=bundle.device,
+            )
+            common.check_interrupt()
+            audio = result.waveform.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
+            if not audio.numel() or not torch.isfinite(audio).all() or result.sample_rate != SAMPLE_RATE:
+                raise RuntimeError("AudioDiT2 returned invalid audio. Verify the checkpoint and precision.")
+            if index and pause:
+                parts.append(torch.zeros(round(pause * SAMPLE_RATE), dtype=torch.float32))
+            parts.append(audio)
     return {"waveform": torch.cat(parts).reshape(1, 1, -1), "sample_rate": SAMPLE_RATE}
 
 

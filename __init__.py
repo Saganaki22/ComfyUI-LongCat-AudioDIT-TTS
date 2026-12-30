@@ -7,7 +7,7 @@ from .nodes.voice_clone_node import LongCatVoiceCloneTTS
 from .nodes.v2_loader import register_folder
 from .nodes.v2_nodes import LongCatAudioDiT2Loader, LongCatAudioDiT2MultiSpeaker, LongCatAudioDiT2TTS
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 _register_folder()
 register_folder()

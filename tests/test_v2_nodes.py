@@ -1,6 +1,7 @@
 """Offline, CPU-only tests of the NAR UI and its synthesis contract."""
 
 import math
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -23,7 +24,8 @@ def backend(monkeypatch):
         return SimpleNamespace(waveform=torch.ones(5), sample_rate=24000)
 
     bundle = SimpleNamespace(tokenizer=object(), device=torch.device("cpu"))
-    model = SimpleNamespace(synthesize=Mock(side_effect=synthesize))
+    model = SimpleNamespace(synthesize=Mock(side_effect=synthesize),
+                            generator=SimpleNamespace(distilled=True, sampling_steps=2))
     activate = Mock(return_value=model)
     load = Mock(return_value=bundle)
     monkeypatch.setattr(v2_loader, "activate", activate)
@@ -129,7 +131,37 @@ def test_dialogue_preflight(backend):
     backend.activate.assert_not_called()
 
 
-def test_cancel_during_sampling_propagates(backend, monkeypatch):
+def test_terminal_progress_persists_and_follows_comfy_setting(backend, monkeypatch, capsys):
+    settings = SimpleNamespace(PROGRESS_BAR_ENABLED=True)
+    monkeypatch.setattr(common, "comfy_utils", settings)
+    dialogue(backend.bundle)
+    text = capsys.readouterr().err
+    assert text.endswith("\n") and text.count("100%") == 1
+    assert all(f"{i}/4" in text for i in range(1, 5))
+    assert re.search(r"LongCat AudioDiT2 DMDR.*4/4 \[\d+\.\d{3}s<.*step", text.splitlines()[-1])
+    assert "rain" not in text
+    settings.PROGRESS_BAR_ENABLED = False
+    ui.LongCatAudioDiT2TTS().generate(backend.bundle, "Hello", 42)
+    assert capsys.readouterr().err == ""
+    backend.bar.update_absolute.assert_called_with(2, 2)
+
+
+def test_failed_decode_never_prints_success(backend, monkeypatch, capsys):
+    monkeypatch.setattr(common, "comfy_utils", SimpleNamespace(PROGRESS_BAR_ENABLED=True))
+
+    def fail(text, callback, **kwargs):
+        callback(1, 2)
+        callback(2, 2)
+        raise RuntimeError("decode failed")
+
+    backend.synth.side_effect = fail
+    with pytest.raises(RuntimeError, match="decode failed"):
+        ui.LongCatAudioDiT2TTS().generate(backend.bundle, "Hello", 42)
+    text = capsys.readouterr().err
+    assert text.endswith("\n") and "1/2" in text and "100%" not in text
+
+
+def test_cancel_during_sampling_propagates(backend, monkeypatch, capsys):
     class Cancelled(BaseException):
         pass
 
@@ -138,6 +170,9 @@ def test_cancel_during_sampling_propagates(backend, monkeypatch):
             raise Cancelled()
 
     monkeypatch.setattr(common, "throw_exception_if_processing_interrupted", interrupt)
+    monkeypatch.setattr(common, "comfy_utils", SimpleNamespace(PROGRESS_BAR_ENABLED=True))
     with pytest.raises(Cancelled):
         dialogue(backend.bundle)
     assert backend.synth.call_count == 1
+    text = capsys.readouterr().err
+    assert text.endswith("\n") and "1/4" in text and "100%" not in text

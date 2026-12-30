@@ -1,10 +1,14 @@
-# ComfyUI-LongCat-AudioDIT-TTS · v0.2.1
+# ComfyUI-LongCat-AudioDIT-TTS · v0.2.2
 
 [English](README.md) · [在 Hugging Face 下载 AudioDiT2 模型](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main) · [AudioDiT2 示例工作流](example_workflows/LongCat-AudioDiT2_NAR.json) · [初代示例工作流](example_workflows/LongCat-AudioDIT-TTS_example_workflow.json)
 
 在 ComfyUI 中合成中英文语音、克隆音色，或让多位说话人轮流对话。输出为 24 kHz 单声道 `AUDIO`，可直接连接 **Preview Audio** 或 **Save Audio**。
 
-**v0.2.1 新功能** · 在 **LongCat AudioDiT2 Load Model** 上开启 `cuda_graphs`，可在 NVIDIA 显卡上加速 NFT 和重复运行的 DMDR。默认关闭，延续 ComfyUI 原有的显存管理方式，支持时使用 AIMDO。[查看 RTX 5090 实测](#性能测试)。
+**v0.2.2 新功能** · 生成时，ComfyUI 终端中的 `tqdm` 进度条会显示采样进度、已用秒数、预计剩余时间和速度。生成结束后保留最终一行。计时包含音频解码，不含模型加载。多人对话共用一条总进度条，ComfyUI 界面进度和中断功能仍然可用。
+
+DMDR 每轮更新 2 次，NFT 每轮更新 15 次。初代 AudioDiT 的 `steps` 表示时间点数，默认 16 个时间点对应 15 次欧拉更新。采样方式保持不变。
+
+**CUDA Graphs（v0.2.1）** · 在 **LongCat AudioDiT2 Load Model** 上开启 `cuda_graphs`，可在 NVIDIA 显卡上加速 NFT 和重复运行的 DMDR。默认关闭，延续 ComfyUI 原有的显存管理方式，支持时使用 AIMDO。[查看 RTX 5090 实测](#性能测试)。
 
 ## AudioDiT2 节点
 

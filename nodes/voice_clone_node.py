@@ -54,7 +54,7 @@ class LongCatVoiceCloneTTS(LegacyNode):
                         "min": 4,
                         "max": 64,
                         "step": 1,
-                        "tooltip": "Number of ODE Euler steps.",
+                        "tooltip": "Number of time points. The sampler runs one fewer Euler update (16 gives 15).",
                     },
                 ),
                 "guidance_strength": (

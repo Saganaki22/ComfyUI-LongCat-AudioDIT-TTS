@@ -1,7 +1,7 @@
 [project]
 name = "ComfyUI-LongCat-AudioDIT-TTS"
 description = "LongCat AudioDiT and AudioDiT2 NAR speech synthesis, voice cloning and dialogue for ComfyUI"
-version = "0.2.1"
+version = "0.2.2"
 license = {file = "LICENSE"}
 dependencies = []
 

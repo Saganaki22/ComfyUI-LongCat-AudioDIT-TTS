@@ -64,6 +64,7 @@ def test_cpu_synthesis_is_seeded_and_isolated(family, updates, clone):
     other = model.synthesize(**params, seed=43)
     assert torch.equal(rng, torch.get_rng_state())
     assert progress == [(i + 1, updates) for i in range(updates)]
+    assert model.generator.sampling_steps == updates
     assert output.sample_rate == 24000
     assert output.waveform.device.type == "cpu" and output.waveform.dtype == torch.float32
     assert output.waveform.shape == (48,) and output.latent.shape == (1, 12, 4)

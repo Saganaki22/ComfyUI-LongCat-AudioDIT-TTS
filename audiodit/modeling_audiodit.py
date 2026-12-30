@@ -57,13 +57,14 @@ class AudioDiTOutput(ModelOutput):
 # ---------------------------------------------------------------------------
 
 
-def odeint_euler(fn, y0, t):
+def odeint_euler(fn, y0, t, callback=None):
     """Simple Euler ODE integrator (equivalent to `torchdiffeq.odeint` with `method='euler'`).
 
     Args:
         fn: callable(t, y) → dy/dt
         y0: initial state tensor
         t: 1-D tensor of time steps (must be monotonically increasing)
+        callback: optional callback(completed, total) after each Euler update
 
     Returns:
         Tensor of shape `(len(t), *y0.shape)` containing the trajectory.
@@ -75,6 +76,8 @@ def odeint_euler(fn, y0, t):
         dt = t[i + 1] - t[i]
         y = y + fn(t[i], y) * dt
         ys.append(y)
+        if callback is not None:
+            callback(i + 1, len(t) - 1)
     return torch.stack(ys)
 
 
@@ -1248,6 +1251,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         guidance_method: str = "cfg",
         seed: int | None = None,
         return_dict: bool = True,
+        callback=None,
     ) -> AudioDiTOutput | tuple:
         """Generate audio from text (and optional prompt audio).
 
@@ -1257,7 +1261,8 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
             text_embedding: Pre-computed text embeddings ``(batch, seq_len, dim)``. Alternative to input_ids.
             prompt_audio: Optional prompt audio ``(batch, 1, num_samples)`` for voice cloning.
             duration: Target duration in latent frames (prompt + gen). If None, uses max_wav_duration.
-            steps: Number of ODE Euler steps (default 16).
+            steps: Number of time points (default 16, giving 15 Euler updates).
+            callback: Optional callback(completed, total) after each Euler update.
             cfg_strength: Guidance strength for CFG/APG (default 4.0).
             guidance_method: ``"cfg"`` or ``"apg"`` (default ``"cfg"``).
             return_dict: Whether to return ``AudioDiTOutput`` or tuple.
@@ -1411,7 +1416,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         # ── ODE solve ─────────────────────────────────────────────────
         t = torch.linspace(0, 1, steps, device=device)
         prompt_noise = y0[:, :latent_len].clone()
-        trajectory = odeint_euler(fn, y0, t)
+        trajectory = odeint_euler(fn, y0, t, callback=callback)
         sampled = trajectory[-1]
 
         # ── decode ────────────────────────────────────────────────────
