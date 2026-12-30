@@ -24,6 +24,12 @@ from .configuration_audiodit import AudioDiTConfig, AudioDiTVaeConfig
 
 logger = logging.get_logger(__name__)
 
+try:
+    from comfy.model_management import throw_exception_if_processing_interrupted
+except ImportError:
+    def throw_exception_if_processing_interrupted():
+        pass
+
 
 # ---------------------------------------------------------------------------
 # Output dataclass
@@ -65,6 +71,7 @@ def odeint_euler(fn, y0, t):
     ys = [y0]
     y = y0
     for i in range(len(t) - 1):
+        throw_exception_if_processing_interrupted()
         dt = t[i + 1] - t[i]
         y = y + fn(t[i], y) * dt
         ys.append(y)
@@ -147,12 +154,10 @@ class AudioDiTRotaryEmbedding(nn.Module):
         self.dim = dim
         self.max_position_embeddings = max_position_embeddings
         self.base = base
-        # Do NOT register any buffers here — they get corrupted by meta-device.
-        # Everything is built lazily in forward().
-        self._cos: torch.Tensor | None = None
-        self._sin: torch.Tensor | None = None
+        # Built on first use. Offload the tables with the model.
+        self.register_buffer("_cos", None, persistent=False)
+        self.register_buffer("_sin", None, persistent=False)
         self._cached_len: int = 0
-        self._cached_device: torch.device | None = None
 
     def _build(self, seq_len: int, device: torch.device, dtype: torch.dtype):
         """Build cos/sin tables entirely on CPU (matching original
@@ -168,7 +173,6 @@ class AudioDiTRotaryEmbedding(nn.Module):
         self._cos = emb.cos().to(dtype=dtype, device=device)
         self._sin = emb.sin().to(dtype=dtype, device=device)
         self._cached_len = seq_len
-        self._cached_device = device
 
     def forward(
         self, x: torch.Tensor, seq_len: int | None = None
@@ -178,7 +182,8 @@ class AudioDiTRotaryEmbedding(nn.Module):
         if (
             self._cos is None
             or seq_len > self._cached_len
-            or self._cached_device != x.device
+            or self._cos.device != x.device
+            or self._cos.dtype != x.dtype
         ):
             self._build(max(seq_len, self.max_position_embeddings), x.device, x.dtype)
         return (
@@ -343,6 +348,7 @@ class AudioDiTSelfAttention(nn.Module):
     ):
         super().__init__()
         self.heads = heads
+        self.attention_fn = F.scaled_dot_product_attention
         self.inner_dim = dim_head * heads
         self.to_q = nn.Linear(dim, self.inner_dim, bias=bias)
         self.to_k = nn.Linear(dim, self.inner_dim, bias=bias)
@@ -375,14 +381,8 @@ class AudioDiTSelfAttention(nn.Module):
         if rope is not None:
             query = _apply_rotary_emb(query, rope)
             key = _apply_rotary_emb(key, rope)
-        attn_mask = None
-        if mask is not None:
-            attn_mask = (
-                mask.unsqueeze(1)
-                .unsqueeze(1)
-                .expand(batch_size, self.heads, query.shape[-2], key.shape[-2])
-            )
-        x = F.scaled_dot_product_attention(
+        attn_mask = mask[:, None, None, :] if mask is not None else None
+        x = self.attention_fn(
             query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
         )
         x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
@@ -405,6 +405,7 @@ class AudioDiTCrossAttention(nn.Module):
     ):
         super().__init__()
         self.heads = heads
+        self.attention_fn = F.scaled_dot_product_attention
         self.inner_dim = dim_head * heads
         self.to_q = nn.Linear(q_dim, self.inner_dim, bias=bias)
         self.to_k = nn.Linear(kv_dim, self.inner_dim, bias=bias)
@@ -441,15 +442,8 @@ class AudioDiTCrossAttention(nn.Module):
             query = _apply_rotary_emb(query, rope)
         if cond_rope is not None:
             key = _apply_rotary_emb(key, cond_rope)
-        attn_mask = None
-        if mask is not None:
-            attn_mask = (
-                cond_mask.unsqueeze(1).expand(-1, mask.shape[1], -1).unsqueeze(1)
-            )
-            attn_mask = attn_mask.expand(
-                batch_size, self.heads, query.shape[-2], key.shape[-2]
-            )
-        x = F.scaled_dot_product_attention(
+        attn_mask = cond_mask[:, None, None, :] if cond_mask is not None else None
+        x = self.attention_fn(
             query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
         )
         x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
@@ -554,7 +548,8 @@ class AudioDiTBlock(nn.Module):
     ) -> torch.Tensor:
         if self.adaln_type == "local" and adaln_global_out is None:
             if self.adaln_use_text_cond:
-                cond_mean = cond.sum(1) / cond_mask.sum(1, keepdim=True)
+                count = cond.shape[1] if cond_mask is None else cond_mask.sum(1, keepdim=True)
+                cond_mean = cond.sum(1) / count
                 norm_cond = t + cond_mean
             else:
                 norm_cond = t
@@ -710,7 +705,8 @@ class AudioDiTTransformer(nn.Module):
         text = self.text_embed(text, cond_mask)
         if self.text_conv:
             text = self.text_conv_layer(text)
-            text = text.masked_fill(cond_mask.logical_not().unsqueeze(-1), 0.0)
+            if cond_mask is not None:
+                text = text.masked_fill(cond_mask.logical_not().unsqueeze(-1), 0.0)
 
         x = self.input_embed(x, mask)
         if self.use_latent_condition:
@@ -1063,7 +1059,7 @@ class AudioDiTVae(nn.Module):
         self.decoder.half()
         return self
 
-    def encode(self, audio: torch.Tensor) -> torch.Tensor:
+    def encode(self, audio: torch.Tensor, generator=None) -> torch.Tensor:
         """Encode audio to latent space.
 
         Runs encoder **and** VAE bottleneck in float16 when weights are float16,
@@ -1085,7 +1081,8 @@ class AudioDiTVae(nn.Module):
         # to match original: bottleneck.encode(latents) happens before .float()
         mean, scale_param = latents.chunk(2, dim=1)
         stdev = F.softplus(scale_param) + 1e-4
-        latents = torch.randn_like(mean) * stdev + mean
+        noise = torch.randn(mean.shape, device=mean.device, dtype=mean.dtype, generator=generator)
+        latents = noise * stdev + mean
         # Convert to fp32 after bottleneck, matching original AutoencoderPretransform
         if w_dtype != torch.float32:
             latents = latents.float()
@@ -1170,6 +1167,15 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
 
         self.post_init()
 
+    @property
+    def device(self):
+        # With ComfyUI paging, a weight can stay on CPU during GPU inference.
+        return getattr(self, "_execution_device", None) or super().device
+
+    @device.setter
+    def device(self, value):
+        self._execution_device = torch.device(value) if value is not None else None
+
     def encode_text(
         self,
         input_ids: torch.LongTensor,
@@ -1205,7 +1211,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         return emb.float()
 
     def encode_prompt_audio(
-        self, prompt_audio: torch.FloatTensor
+        self, prompt_audio: torch.FloatTensor, generator=None
     ) -> tuple[torch.FloatTensor, int]:
         """Encode prompt audio to latent space.
 
@@ -1223,7 +1229,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         if wav.shape[-1] % full_hop != 0:
             wav = F.pad(wav, (0, full_hop - wav.shape[-1] % full_hop))
         wav = F.pad(wav, (0, full_hop * off))
-        latent = self.vae.encode(wav)
+        latent = self.vae.encode(wav, generator=generator)
         if off != 0:
             latent = latent[..., :-off]
         prompt_duration_frames = latent.shape[-1]
@@ -1243,10 +1249,6 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         seed: int | None = None,
         return_dict: bool = True,
     ) -> AudioDiTOutput | tuple:
-        if seed is not None:
-            torch.manual_seed(seed)
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed(seed)
         """Generate audio from text (and optional prompt audio).
 
         Args:
@@ -1261,6 +1263,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
             return_dict: Whether to return ``AudioDiTOutput`` or tuple.
         """
         device = self.device
+        generator = torch.Generator(device=device).manual_seed(seed) if seed is not None else None
         sr = self.config.sampling_rate
         full_hop = self.config.latent_hop
         max_duration_frames = int(self.config.max_wav_duration * sr // full_hop)
@@ -1288,7 +1291,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
 
         # ── prompt audio encoding ─────────────────────────────────────
         if prompt_audio is not None:
-            prompt_latent, prompt_dur = self.encode_prompt_audio(prompt_audio)
+            prompt_latent, prompt_dur = self.encode_prompt_audio(prompt_audio, generator)
         else:
             prompt_latent = torch.empty(batch, 0, self.config.latent_dim, device=device)
             prompt_dur = 0
@@ -1296,15 +1299,20 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         # ── duration ──────────────────────────────────────────────────
         if duration is None:
             duration = max_duration_frames
-        total_duration = min(duration, max_duration_frames)
+        if prompt_dur >= max_duration_frames:
+            raise ValueError("Reference audio leaves no time for speech. Use a shorter clip.")
+        total_duration = min(max(duration, prompt_dur + 1), max_duration_frames)
 
         # ── masks & conditioning ──────────────────────────────────────
         duration_tensor = torch.full(
             (batch,), total_duration, device=device, dtype=torch.long
         )
         max_dur = total_duration
-        mask = lens_to_mask(duration_tensor)
-        text_mask = lens_to_mask(text_condition_len, length=text_condition.shape[1])
+        # All items have the same duration. Preserve text padding where it exists.
+        mask = None
+        text_mask = None
+        if (text_condition_len != text_condition.shape[1]).any():
+            text_mask = lens_to_mask(text_condition_len, length=text_condition.shape[1])
 
         neg_text = torch.zeros_like(text_condition)
         neg_text_len = text_condition_len
@@ -1396,7 +1404,7 @@ class AudioDiTModel(AudioDiTPreTrainedModel):
         # ── initial noise ─────────────────────────────────────────────
         y0 = []
         for dur in duration_tensor:
-            noise = torch.randn(dur.item(), self.config.latent_dim, device=device)
+            noise = torch.randn(dur.item(), self.config.latent_dim, device=device, generator=generator)
             y0.append(noise)
         y0 = pad_sequence(y0, padding_value=0, batch_first=True)
 
@@ -1436,16 +1444,14 @@ class _MomentumBuffer:
 
 def _project(v0: torch.Tensor, v1: torch.Tensor, dims=(-1, -2)):
     dtype = v0.dtype
-    device_type = v0.device.type
-    if device_type == "mps":
+    device = v0.device
+    if device.type == "mps":
         v0, v1 = v0.cpu(), v1.cpu()
     v0, v1 = v0.double(), v1.double()
     v1 = F.normalize(v1, dim=dims)
     v0_parallel = (v0 * v1).sum(dim=dims, keepdim=True) * v1
     v0_orthogonal = v0 - v0_parallel
-    return v0_parallel.to(dtype).to(device_type), v0_orthogonal.to(dtype).to(
-        device_type
-    )
+    return v0_parallel.to(device, dtype), v0_orthogonal.to(device, dtype)
 
 
 def _apg_forward(

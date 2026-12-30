@@ -3,332 +3,139 @@
 
   <p>
     ComfyUI custom nodes for
-    <b><em>LongCat-AudioDiT — Diffusion-based Zero-Shot Text-to-Speech</em></b>
+    <b><em>LongCat AudioDiT + AudioDiT2 NAR · TTS, voice cloning and dialogue</em></b>
   </p>
   <p>
-    <a href="https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B"><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model_(FP32)-blue' alt="HF Model FP32"></a>
-    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16"><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model_(BF16)-orange' alt="HF Model BF16"></a>
-    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8"><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model_(FP8)-purple' alt="HF Model FP8"></a>
+    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI"><img src="https://img.shields.io/badge/Hugging%20Face-AudioDiT2%20NAR%20%7C%20BF16%20%2B%20INT8-ffcc4d" alt="AudioDiT2 NAR models on Hugging Face"></a>
+    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16"><img src="https://img.shields.io/badge/AudioDiT%20v1-BF16-orange" alt="AudioDiT v1 BF16"></a>
+    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8"><img src="https://img.shields.io/badge/AudioDiT%20v1-FP8-purple" alt="AudioDiT v1 FP8"></a>
     <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-    <img src="https://img.shields.io/badge/version-0.1.8-blue" alt="Version">
+    <img src="https://img.shields.io/badge/version-0.2.0-blue" alt="Version">
   </p>
 </div>
 
 
-<img width="1813" height="1166" alt="Screenshot 2026-03-30 210100" src="https://github.com/user-attachments/assets/1ba808d2-97c1-4a58-bf67-a72353c58a7a" />
+[简体中文](README_zh.md) · [AudioDiT2 models on Hugging Face](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main) · [AudioDiT2 example workflow](example_workflows/LongCat-AudioDiT2_NAR.json) · [Original AudioDiT workflow](example_workflows/LongCat-AudioDIT-TTS_example_workflow.json)
 
----
+Generate English or Chinese speech as mono **24 kHz ComfyUI AUDIO**. Version 0.2.0 adds the two [AudioDiT2 NAR 3.5B](https://github.com/meituan-longcat/LongCat-AudioDiT2) variants alongside the three original [AudioDiT](https://github.com/meituan-longcat/LongCat-AudioDiT) nodes. Existing workflows keep their node IDs.
 
-## Overview
+## New nodes in 0.2.0
 
-**LongCat-AudioDiT** is a diffusion-based text-to-speech model by Meituan that generates high-quality speech audio using a DiT (Diffusion Transformer) architecture with an ODE Euler solver. It supports zero-shot voice cloning from reference audio without any fine-tuning.
+| Node | What it does |
+|---|---|
+| **LongCat AudioDiT2 Load Model** | Loads one [NFT or DMDR checkpoint](#models-and-disk-space) in BF16 or INT8 ConvRot. The same loader can feed both synthesis nodes. |
+| **LongCat AudioDiT2 TTS & Voice Clone** | Generates speech from text. Add `prompt_audio` and its transcript in `prompt_text` to match a voice. |
+| **LongCat AudioDiT2 Multi-Speaker TTS** | Renders tagged dialogue for 2–10 speakers with a reference clip and transcript per speaker. |
 
-This ComfyUI wrapper provides native node-based integration with:
-- **Zero-shot TTS** from text input
-- **Voice cloning** from reference audio (3-15 seconds recommended)
-- **Multi-speaker conversation synthesis** with multiple cloned voices
-- **24kHz output** at broadcast quality
+This release also fixes v1 model selection in saved workflows, FP8 scale handling, reference normalization and model offloading. New v1 nodes default to BF16. Your existing model selections stay intact.
 
-> ⚠️ **Audio Generation Duration:** The model supports generating up to **60 seconds** of audio, but longer outputs may have issues with word repetition or dropped words. For best results, keep generated audio in the **15-30 second range**. (Note: This refers to the *output* audio duration, not the input reference audio.)
+## Install
 
----
+Find **LongCat-AudioDiT** in ComfyUI Manager or run this command from `ComfyUI/custom_nodes`. Restart ComfyUI after installation.
 
-## Features
-
-- **Zero-Shot Voice Cloning** — Clone any voice from a short reference audio clip
-- **Multi-Speaker TTS** — Generate conversations with multiple cloned voices using `[speaker_N]:` tags
-- **Diffusion-Based Generation** — DiT transformer with ODE Euler solver for high-quality audio
-- **FP8 / FP16 / BF16 / FP32 Support** — FP8 models are auto-dequantized to BF16; FP16 works for TTS only (voice cloning requires BF16)
-- **Native ComfyUI Integration** — AUDIO noodle inputs, progress bars, interruption support
-- **Smart Auto-Download** — Model weights auto-downloaded from HuggingFace on first use
-- **Smart Caching** — Optional model caching with CPU offload between runs
-- **Optimized Attention** — Support for SDPA, SageAttention backends
-- **Auto-Install Dependencies** — Missing packages are installed automatically on startup
-
----
-
-## Requirements
-
-- **GPU:** NVIDIA GPU with **8GB+ VRAM** for bf16 model, **16GB+ VRAM** for fp32 model
-- **CPU:** Supported but slow
-- **MPS:** Experimental
-- **Python:** 3.10+
-- **CUDA:** 11.8+ (for GPU inference)
-
----
-
-## Models
-
-| Model | VRAM | Description |
-|-------|------|-------------|
-| **LongCat-AudioDiT-1B** | ~6-8GB | 1B params (FP32) — smallest model, lower VRAM |
-| **LongCat-AudioDiT-3.5B-bf16** | ~10-14GB | BF16 quantized (recommended) — best balance of quality and VRAM |
-| **LongCat-AudioDiT-3.5B-fp8** | ~8-12GB | FP8 quantized — smallest download, dequantized to BF16 at load time |
-| **LongCat-AudioDiT-3.5B** | ~20GB | FP32 original — highest quality, requires more VRAM |
-
-Models are auto-downloaded from HuggingFace on first use:
-- [meituan-longcat/LongCat-AudioDiT-1B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B) — 1B params model
-- [meituan-longcat/LongCat-AudioDiT-3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B) — original FP32 model
-- [drbaph/LongCat-AudioDiT-3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16) — BF16 quantized
-- [drbaph/LongCat-AudioDiT-3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8) — FP8 quantized
-
----
-
-## Installation
-
-<details>
-<summary><b>Click to expand installation methods</b></summary>
-
-### Method 1: ComfyUI Manager (Recommended)
-
-1. Open ComfyUI Manager
-2. Search for "LongCat-AudioDiT"
-3. Click Install
-4. Restart ComfyUI
-
-### Method 2: Manual Installation
-
-```bash
-cd ComfyUI/custom_nodes
-git clone https://github.com/saganaki22/ComfyUI-LongCat-AudioDIT-TTS.git
-cd ComfyUI-LongCat-AudioDIT-TTS
-pip install -r requirements.txt
+```sh
+git clone https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS.git
 ```
 
-</details>
+**Already using v1?** Update the same node pack and restart ComfyUI. Keep your existing v1 model folders.
 
----
+**No extra pip install is needed on a current ComfyUI installation.** The node pack uses ComfyUI's Python, PyTorch, Transformers, tokenizer and audio packages. It has no install hook, version pins or automatic package changes. Native INT8 needs ComfyUI and Comfy Kitchen with `int8_tensorwise` and ConvRot support. Select BF16 if that feature is unavailable.
 
-## Quick Start
+## Generate with AudioDiT2
 
-### Node Overview
+1. Open the [NAR workflow](example_workflows/LongCat-AudioDiT2_NAR.json), or connect **LongCat AudioDiT2 Load Model** to **LongCat AudioDiT2 TTS & Voice Clone** and then **Preview Audio**.
+2. Start with **NFT BF16** for voice matching or **DMDR** for fast previews. The checkpoint determines the sampler. NFT uses upstream APG guidance 4.0 on a 16-point time grid. DMDR uses its trained two-pass schedule.
+3. Enable `download_if_missing` to fetch the selected checkpoint on first use. Leave it off for strictly local loading.
+4. Enter text and queue. Leave the reference inputs empty for text-only generation. For cloning, connect a clear 3–15 second recording and enter its exact transcript. Use a voice you have permission to clone.
+5. Set `duration_seconds` to 0 to estimate speaking time or choose a target duration for the new speech. The reference and speech share 60 seconds. Split long scripts into shorter turns. Seed 0 generates a new random seed on each run.
 
-| Node | Description |
-|------|-------------|
-| **LongCat AudioDiT TTS** | Text-to-speech synthesis |
-| **LongCat AudioDiT Voice Clone TTS** | Voice cloning from reference audio |
-| **LongCat AudioDiT Multi-Speaker TTS** | Multi-speaker conversation synthesis |
+For dialogue, connect the same loader to **LongCat AudioDiT2 Multi-Speaker TTS**. Choose 2–10 speakers, connect each recording and transcribe each clip. Use one tag per turn. Untagged continuation lines stay with the preceding speaker.
 
-### Basic Workflow
-
-1. **Download Model**
-   - Models are auto-downloaded from HuggingFace on first use
-   - Or manually place in `ComfyUI/models/audiodit/`
-
-2. **Text-to-Speech**
-   - Add `LongCat AudioDiT TTS` node
-   - Enter your text
-   - Run!
-
-3. **Voice Cloning**
-   - Add `LongCat AudioDiT Voice Clone TTS` node
-   - Connect reference audio (3-15 seconds recommended)
-   - Optionally provide transcript of the reference audio
-   - Enter text to synthesize in the cloned voice
-   - Run!
-
-4. **Multi-Speaker**
-   - Add `LongCat AudioDiT Multi-Speaker TTS` node
-   - Set number of speakers
-   - Connect reference audio for each speaker
-   - Use `[speaker_1]:`, `[speaker_2]:` tags in text
-   - Run!
-
----
-
-## Node Reference
-
-### LongCat AudioDiT TTS
-
-Basic text-to-speech synthesis.
-
-**Inputs:**
-- `model_path`: Model selection (auto-downloads on first use)
-- `text`: Text to synthesize
-- `steps`: Number of ODE Euler steps (4-64, default 16)
-- `guidance_strength`: CFG/APG guidance strength (0-10, default 4.0)
-- `guidance_method`: Guidance method (`cfg` or `apg`)
-- `device`: Compute device (`auto`, `cuda`, `cpu`, `mps`)
-- `dtype`: Model precision (`auto`, `bf16`, `fp16`, `fp32`)
-- `attention`: Attention implementation (`auto`, `sdpa`, `sage_attention`, `flash_attention`)
-- `seed`: Random seed (0 = random)
-- `keep_model_loaded`: Keep model in memory between runs
-
-**Outputs:**
-- `audio`: Generated speech (AUDIO)
-
----
-
-### LongCat AudioDiT Voice Clone TTS
-
-Voice cloning from reference audio.
-
-**Inputs:**
-- All inputs from TTS, plus:
-- `prompt_audio`: Reference audio to clone (AUDIO)
-- `prompt_text`: Transcript of reference audio (improves quality)
-
-**Outputs:**
-- `audio`: Generated speech in cloned voice (AUDIO)
-
----
-
-### LongCat AudioDiT Multi-Speaker TTS
-
-Multi-speaker conversation synthesis with dynamic speaker inputs (ComfyUI v3) or fixed slots (v2 fallback).
-
-**Inputs:**
-- All inputs from Voice Clone TTS, plus:
-- `num_speakers`: Number of speakers (2-10)
-- `speaker_N_audio`: Reference audio for each speaker
-- `speaker_N_ref_text`: Transcript for each speaker's reference audio
-- `pause_after_speaker`: Seconds of silence between speakers (default 0.4)
-
-**Text Format:**
-```
-[speaker_1]: Hello, I'm speaker one.
-[speaker_2]: And I'm speaker two!
+```text
+[speaker_1]: Did you hear the rain?
+[speaker_2]: I did. It woke me up.
+[speaker_1]: It's finally stopped.
 ```
 
-**Outputs:**
-- `audio`: Generated multi-speaker conversation (AUDIO)
+The dialogue node synthesizes each turn independently, increments the seed, and inserts the selected pause between turns.
 
----
+### Models and disk space
 
-## Parameters Explained
+**Download one file per model.** The node pack includes a shared UMT5 tokenizer and both sampler configurations in [assets](assets). Each checkpoint includes the text encoder, generator and WavVAE.
 
-| Parameter | Description | Recommended |
-|-----------|-------------|-------------|
-| **steps** | ODE Euler solver steps | `16` (balanced), `32` (higher quality) |
-| **guidance_strength** | Guidance scale | `4.0` (balanced), higher = more guidance |
-| **guidance_method** | Guidance algorithm | `cfg` (TTS), `apg` (voice clone) |
-| **dtype** | Model precision | `auto` or `bf16` (recommended) |
-| **attention** | Attention backend | `auto` (default), `sage_attention` (fastest) |
-| **keep_model_loaded** | Cache model between runs | `True` for repeated use |
+| Download from Hugging Face | Size | Use |
+|---|---:|---|
+| [`LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors?download=true) | 7.67 GB | Voice cloning |
+| [`LongCat-AudioDiT2-NAR-3.5B-NFT-int8-convrot.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-NFT-int8-convrot.safetensors?download=true) | 4.48 GB | Smaller NFT weights |
+| [`LongCat-AudioDiT2-NAR-3.5B-DMDR-bf16.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-DMDR-bf16.safetensors?download=true) | 7.67 GB | Fast previews |
+| [`LongCat-AudioDiT2-NAR-3.5B-DMDR-int8-convrot.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-DMDR-int8-convrot.safetensors?download=true) | 4.48 GB | Smaller two-pass model |
 
-> **Note on precision:** FP16 runs the transformer in float16 while keeping the text encoder in BF16 (UMT5 layer_norm overflows in fp16) and accumulating ODE steps in fp32. FP8 models are dequantized to BF16 during loading. For best results, use `auto` or `bf16`.
+**Automatic download** is off by default. When enabled, the loader downloads just the missing file from [Hugging Face](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main). It checks local files first, even when the toggle is on. All four checkpoints together take about 24.3 GB.
 
-> ⚠️ **FP16 does NOT support voice cloning:** Voice Clone TTS and Multi-Speaker TTS nodes automatically upgrade FP16 to BF16. This is required because the latent conditioning path (encoding the reference audio) causes numerical overflow in FP16, resulting in NaN values that cascade through the ODE solver and produce silent output. Basic TTS works with FP16 because it uses zero latents for conditioning. If you select FP16 for voice cloning, you'll see a warning and the node will automatically use BF16 instead.
+**Manual installation** works offline. Put the selected file directly in `ComfyUI/models/audiodit2/` or a registered `audiodit2` directory. Keep the original filename. The loader also accepts older conversions at `audiodit2/<model name>/model.safetensors`.
 
----
+### Using another drive
 
-## File Structure
+To use custom folders, add a section to ComfyUI's `extra_model_paths.yaml` and restart. Use the directories that contain the v1 checkpoint folders or v2 files directly.
 
-```
-ComfyUI/
-├── models/
-│   └── audiodit/
-│       ├── LongCat-AudioDiT-3.5B/          # FP32 model (auto-downloaded)
-│       ├── LongCat-AudioDiT-3.5B-bf16/     # BF16 model (auto-downloaded)
-│       └── LongCat-AudioDiT-3.5B-fp8/      # FP8 model (auto-downloaded)
-└── custom_nodes/
-    └── ComfyUI-LongCat-AudioDIT-TTS/
-        ├── __init__.py                      # Node registration + auto-install
-        ├── pyproject.toml
-        ├── requirements.txt
-        ├── nodes/
-        │   ├── tts_node.py                  # TTS node
-        │   ├── voice_clone_node.py          # Voice clone node
-        │   ├── multi_speaker_node.py         # Multi-speaker node
-        │   ├── loader.py                    # Model loading + attention patching
-        │   └── model_cache.py               # Caching + offload logic
-        └── audiodit/
-            ├── __init__.py                  # AutoConfig/AutoModel registration
-            ├── modeling_audiodit.py         # AudioDiT model implementation
-            ├── configuration_audiodit.py    # Config class
-            ├── fp8_linear.py                # FP8 layer (unused, kept for reference)
-            └── utils.py
+```yaml
+longcat_models:
+  is_default: true
+  audiodit: D:/Models/audiodit
+  audiodit2: E:/Speech/LongCat2
 ```
 
----
+Both loaders search all registered paths before downloading. ComfyUI's first registered path for a category is its download destination. Use `is_default: true` to put a specific location first. If you already map standard model folders such as `D:/Models/checkpoints`, LongCat also checks existing sibling folders `D:/Models/audiodit` and `D:/Models/audiodit2`. Those inferred paths are for reading only. The node pack leaves your YAML untouched.
 
-## Troubleshooting
+### Optional CPU conversion from upstream
 
-<details>
-<summary><b>Click to expand troubleshooting guide</b></summary>
+Only use these commands to build your own weights from the [official FP32 source](https://huggingface.co/meituan-longcat/LongCat-AudioDiT2-NAR-3.5B). Run them from the extension directory in the ComfyUI environment. The source needs about 15.34 GB per variant. Choose either conversion command below. Substitute `dmdr` and `DMDR` for the other variant. The converter streams the source shards and refuses to overwrite a completed file.
 
-### Models Not Downloading?
-
-Manually download from HuggingFace:
-```bash
-pip install -U huggingface_hub
-
-# 1B model (smallest)
-huggingface-cli download meituan-longcat/LongCat-AudioDiT-1B --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-1B
-
-# BF16 model (recommended)
-huggingface-cli download drbaph/LongCat-AudioDiT-3.5B-bf16 --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-3.5B-bf16
-
-# FP32 model
-huggingface-cli download meituan-longcat/LongCat-AudioDiT-3.5B --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-3.5B
-
-# FP8 model
-huggingface-cli download drbaph/LongCat-AudioDiT-3.5B-fp8 --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-3.5B-fp8
+```sh
+hf download meituan-longcat/LongCat-AudioDiT2-NAR-3.5B --revision ee73b9399a2c3ee4dca55de1b3c9006a3e8ec375 --include "nft/*" --local-dir /path/to/source
+python tools/convert_nar.py /path/to/source/nft /path/to/models/audiodit2/LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors --format bf16
+python tools/convert_nar.py /path/to/source/nft /path/to/models/audiodit2/LongCat-AudioDiT2-NAR-3.5B-NFT-int8-convrot.safetensors --format int8-convrot
 ```
 
-### Nodes Not Loading / Missing Dependencies?
+### Precision and memory
 
-All required packages are auto-installed on first startup. If the node fails to load, **restart ComfyUI once** — the installer runs before nodes register. If it still fails after a restart, install manually:
+- **Weight storage** follows the filename. BF16 checkpoints store WavVAE in FP16. INT8 checkpoints convert the 320 attention and feed-forward projections directly from FP32 using ConvRot groups of 256 and per-row FP32 scales. They keep UMT5 and the other generator layers in BF16 and WavVAE in FP16.
+- **INT8 computation** uses ComfyUI's native `int8_tensorwise` operations. On supported devices, Comfy Kitchen rotates and dynamically quantizes the activations for INT8 matrix multiplication. When ComfyUI disables INT8 compute, including on CPU in the tested build, the layers dequantize their weights as needed. Check the ComfyUI console at load time to see which mode is enabled.
+- **Compute precision** controls floating-point operations independently of the checkpoint. It defaults to BF16 on supported CUDA devices and FP32 on CPU. WavVAE computes in FP16 on the BF16 CUDA path and FP32 otherwise. Choosing `fp32` here still uses the selected BF16 or INT8 file.
+- **Device management** uses ComfyUI's dynamic patcher when AIMDO is active on CUDA, and the standard patcher otherwise. The loader can stay cached while ComfyUI moves weights between runs. CPU inference can take several minutes, especially for NFT. CUDA graphs are not enabled.
 
-```bash
-pip install -r requirements.txt
+## Original AudioDiT nodes
+
+![Original AudioDiT workflow](example_workflows/LongCat-AudioDIT-TTS_example_workflow.png)
+
+Keep using **LongCat AudioDiT TTS**, **LongCat AudioDiT Voice Clone TTS** or **LongCat AudioDiT Multi-Speaker TTS**. Each v1 node retains automatic downloads. Local checkpoints live under `models/audiodit/<model name>/`. The bundled [UMT5 tokenizer](https://huggingface.co/google/umt5-base) works offline. An existing tokenizer next to a checkpoint or in `models/audiodit/umt5-base-tokenizer/` takes priority. Old model IDs ending in ` (auto download)` remain accepted.
+
+| Model | Reference and output limit | Notes |
+|---|---:|---|
+| [LongCat-AudioDiT-1B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B) | 30 s | Smaller original model |
+| [LongCat-AudioDiT-3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B) | 60 s | Original FP32 |
+| [LongCat-AudioDiT-3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16) | 60 s | Recommended v1 model |
+| [LongCat-AudioDiT-3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8) | 60 s | 3.84 GB download, requires `fp8_scales.json` |
+
+V1 FP8 weights expand to the selected floating-point precision when loaded. The 3.5B model uses about 7.14 GiB for BF16 parameters alone. Choose `auto` to select device precision. Voice cloning protects against FP16 overflow by using BF16 or FP32. Both cloning paths downmix, resample and peak-normalize the reference to −6 dBFS. A transcript is optional for v1.
+
+Start with 16 steps and guidance 4.0. Use CFG for text or APG for cloning. The default attention backend is PyTorch SDPA. Optional SageAttention and FlashAttention require compatible installations and use SDPA when a real padding mask is needed. Keep-loaded caches v1 weights on CPU between successful runs. Turn it off to discard the cache after generation.
+
+## Verification
+
+CPU checks used ComfyUI 0.50.0, Comfy Kitchen 0.2.45, PyTorch 2.10.0 and Transformers 5.22.0. All four converted models generated 24 kHz speech. These checks used CPU dequantization for INT8. GPU kernels and dynamic VRAM management still need hardware testing.
+
+Use the ComfyUI Python environment. For a clone outside `custom_nodes`, set `COMFY_ROOT` to your ComfyUI source folder before running the tests. Pytest is only needed for development.
+
+```sh
+python -m pytest tests -q
+python tools/check_nar.py --comfy /path/to/ComfyUI --models /path/to/models/audiodit2 --output /path/to/previews
 ```
 
-### FP16 / FP8 Produces Silent Output?
+The smoke test runs offline on CPU. Use `--load-only` to check weights without synthesizing, or `--model` with the filename minus `.safetensors` to test one checkpoint.
 
-FP8 models are dequantized to BF16 during loading — the 598 FP8 tensors are converted using per-tensor scales from `fp8_scales.json`. FP16 works correctly for basic TTS with fp32 ODE accumulation.
+## Credits
 
-**Important:** FP16 is **not supported** for Voice Clone TTS and Multi-Speaker TTS. These nodes automatically upgrade FP16 to BF16 because the latent conditioning from reference audio causes numerical overflow in FP16, leading to NaN propagation and silent output. You will see a warning message if you select FP16 for these nodes.
+[Extension license](LICENSE) · [Meituan AudioDiT2 inference source and license](audiodit2/LICENSE) · [ComfyUI quantization format](https://github.com/Comfy-Org/ComfyUI/blob/master/QUANTIZATION.md)
 
-### Out of Memory?
-
-- Use the **bf16 model** (~7GB VRAM)
-- Set `keep_model_loaded=False`
-- Enable `offload_to_cpu` — model moves to CPU between runs
-
-### Model Not Unloading?
-
-Clicking "Free model and node cache" in ComfyUI always fully unloads the model regardless of `keep_model_loaded`. That setting only controls auto-offload behavior between generation runs.
-
-### Buzzing / Hissing Audio?
-
-- Ensure `dtype` is set to `auto` or `bf16` for best quality
-- The VAE audio decoder is always kept in BF16 on CUDA for audio quality
-- FP16 and FP8 are supported but `bf16` or `auto` gives the most consistent results
-
-### Poor Voice Cloning Quality?
-
-If your reference audio is too loud (clipping) or has inconsistent volume, the voice clone quality will suffer. Normalize your reference audio to -3dB to -6dB peak before using it:
-
-```python
-# Quick normalization script
-import librosa
-import soundfile as sf
-
-audio, sr = librosa.load("reference.wav", sr=24000, mono=True)
-peak = audio.max()
-target_peak = 0.5  # -6dB
-audio = audio * (target_peak / peak)
-sf.write("reference_normalized.wav", audio, sr)
-```
-
-</details>
-
----
-
-## Links
-
-### HuggingFace
-- **1B Model:** [meituan-longcat/LongCat-AudioDiT-1B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B)
-- **Original Model (FP32):** [meituan-longcat/LongCat-AudioDiT-3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B)
-- **BF16 Model:** [drbaph/LongCat-AudioDiT-3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16)
-- **FP8 Model:** [drbaph/LongCat-AudioDiT-3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8)
-
-### Source
-- **Original Repository:** [meituan-longcat/LongCat-AudioDiT](https://github.com/meituan-longcat/LongCat-AudioDiT)
-
----
-
-## License
-
-MIT License. See [LICENSE](LICENSE) for details.
+The NAR port follows [upstream revision 9c8410e](https://github.com/meituan-longcat/LongCat-AudioDiT2/tree/9c8410e75de218d8b76eb2433c570822309f5955). Configs and tokenizer files come from [the original checkpoint release](https://huggingface.co/meituan-longcat/LongCat-AudioDiT2-NAR-3.5B/tree/ee73b9399a2c3ee4dca55de1b3c9006a3e8ec375). Redistribute weights with the [MIT license](assets/audiodit2/LICENSE), [Apache 2.0 license](assets/umt5-base/LICENSE-APACHE-2.0) and [Google UMT5 notices](assets/umt5-base/THIRD_PARTY_NOTICES.txt).

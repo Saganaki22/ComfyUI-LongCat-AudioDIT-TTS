@@ -1,9 +1,9 @@
 [project]
 name = "ComfyUI-LongCat-AudioDIT-TTS"
-description = "ComfyUI custom nodes for LongCat-AudioDiT TTS - zero-shot and voice cloning diffusion TTS"
-version = "0.1.9"
+description = "LongCat AudioDiT and AudioDiT2 NAR speech synthesis, voice cloning and dialogue for ComfyUI"
+version = "0.2.0"
 license = {file = "LICENSE"}
-dependencies = ["numpy", "soundfile", "transformers", "einops", "librosa", "safetensors", "huggingface-hub"]
+dependencies = []
 
 [project.urls]
 Repository = "https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS"
@@ -12,3 +12,7 @@ Repository = "https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS"
 PublisherId = "saganaki22"
 DisplayName = "LongCat AudioDiT TTS"
 Icon = "https://avatars.githubusercontent.com/u/84208527"
+
+[tool.pytest.ini_options]
+addopts = "--confcutdir=tests"
+testpaths = ["tests"]

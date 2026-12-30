@@ -1,10 +1,11 @@
 import re
-import librosa
-import torch
 
 def load_audio(wavpath, sr):
-    audio, _ = librosa.load(wavpath, sr=sr, mono=True)
-    return torch.from_numpy(audio).unsqueeze(0)
+    from comfy.audio import resample
+    from comfy_extras.nodes_audio import load
+
+    audio, source_sr = load(str(wavpath))
+    return resample(audio.mean(dim=0, keepdim=True), source_sr, sr)
 
 def normalize_text(text):
     text = text.lower()

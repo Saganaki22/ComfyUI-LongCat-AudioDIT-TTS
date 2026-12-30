@@ -1,17 +1,17 @@
-import io
+import json
 import logging
+import math
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
-logger = logging.getLogger("LongCatAudioDiT")
+from .model_paths import model_roots
 
-# Suppress verbose transformers warnings about logits processors
-logging.getLogger("transformers").setLevel(logging.ERROR)
+logger = logging.getLogger("LongCatAudioDiT")
 
 MODELS_FOLDER_NAME = "audiodit"
 
@@ -23,7 +23,6 @@ def _get_models_base() -> Path:
         base = Path(folder_paths.models_dir) / MODELS_FOLDER_NAME
     except ImportError:
         base = Path(__file__).resolve().parent.parent / "checkpoints"
-    base.mkdir(parents=True, exist_ok=True)
     return base
 
 
@@ -38,7 +37,20 @@ def _register_folder():
         pass
 
 
+HF_DEFAULT_MODEL_NAME = "LongCat-AudioDiT-3.5B-bf16"
+# ComfyUI uses the first option for new nodes. Keep legacy FP32 IDs available
+# for saved workflows without choosing a new FP32 download by default.
 HF_MODELS = {
+    HF_DEFAULT_MODEL_NAME: {
+        "repo_id": "drbaph/LongCat-AudioDiT-3.5B-bf16",
+        "url": "https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16",
+        "description": "3.5B params (BF16, ~7.7 GB download)",
+    },
+    "LongCat-AudioDiT-3.5B-fp8": {
+        "repo_id": "drbaph/LongCat-AudioDiT-3.5B-fp8",
+        "url": "https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8",
+        "description": "3.5B params (FP8, ~3.8 GB download, expanded to floating point at load)",
+    },
     "LongCat-AudioDiT-1B": {
         "repo_id": "meituan-longcat/LongCat-AudioDiT-1B",
         "url": "https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B",
@@ -47,237 +59,193 @@ HF_MODELS = {
     "LongCat-AudioDiT-3.5B": {
         "repo_id": "meituan-longcat/LongCat-AudioDiT-3.5B",
         "url": "https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B",
-        "description": "3.5B params (FP32 ~14GB)",
-    },
-    "LongCat-AudioDiT-3.5B-bf16": {
-        "repo_id": "drbaph/LongCat-AudioDiT-3.5B-bf16",
-        "url": "https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16",
-        "description": "3.5B params (~7GB VRAM, bf16 quantized)",
-    },
-    "LongCat-AudioDiT-3.5B-fp8": {
-        "repo_id": "drbaph/LongCat-AudioDiT-3.5B-fp8",
-        "url": "https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8",
-        "description": "3.5B params (~4GB VRAM, fp8 quantized, dequantized to bf16 at load)",
+        "description": "3.5B params (FP32, ~15.34 GB download)",
     },
 }
-HF_DEFAULT_MODEL_NAME = "LongCat-AudioDiT-3.5B-bf16"
 HF_TOKENIZER_ID = "google/umt5-base"
 _LOCAL_TOKENIZER_DIR = "umt5-base-tokenizer"
-
-
-def _get_tokenizer_path() -> Path:
-    """Return the local directory where the UMT5 tokenizer is cached."""
-    return _get_models_base() / _LOCAL_TOKENIZER_DIR
-
-
-def _ensure_tokenizer_downloaded(tokenizer_model_id: str) -> Path:
-    """Download the tokenizer to a persistent local directory if not already present.
-
-    Returns the local path from which the tokenizer can be loaded offline.
-    """
-    tok_path = _get_tokenizer_path()
-
-    # Check for a valid local tokenizer (at minimum tokenizer_config.json)
-    if tok_path.is_dir() and (tok_path / "tokenizer_config.json").is_file():
-        return tok_path
-
-    logger.info(
-        f"Downloading tokenizer '{tokenizer_model_id}' for offline use..."
-    )
-
-    try:
-        from huggingface_hub import snapshot_download
-    except ImportError:
-        logger.error(
-            "huggingface_hub is not installed — cannot auto-download tokenizer.\n"
-            "Install it with:  pip install huggingface_hub\n"
-            f"Then manually download from: https://huggingface.co/{tokenizer_model_id}"
-        )
-        # Fall back to online loading — will fail offline but works online
-        return tokenizer_model_id
-
-    try:
-        snapshot_download(
-            repo_id=tokenizer_model_id,
-            local_dir=str(tok_path),
-            # Only download tokenizer files, not model weights
-            allow_patterns=[
-                "tokenizer*.json",
-                "tokenizer_config.json",
-                "special_tokens_map.json",
-                "added_tokens.json",
-                "spiece.model",
-                "*.txt",
-            ],
-        )
-        logger.info(f"Tokenizer cached locally at: {tok_path}")
-        return tok_path
-    except Exception as e:
-        logger.error(f"Tokenizer download failed: {e}")
-        # Fall back to online loading
-        return tokenizer_model_id
-
-
-def _auto_download_model(model_name: str = HF_DEFAULT_MODEL_NAME) -> bool:
-    if model_name not in HF_MODELS:
-        logger.error(f"Unknown model: {model_name}")
-        return False
-
-    cfg = HF_MODELS[model_name]
-    repo_id = cfg["repo_id"]
-    dest = _get_models_base() / model_name
-
-    if dest.is_dir() and any(dest.iterdir()):
-        return True
-
-    logger.info(
-        f"Downloading '{model_name}' ({cfg['description']}) from HuggingFace..."
-    )
-    logger.info(f"Repo: {repo_id}")
-    logger.info(f"Destination: {dest}")
-
-    try:
-        from huggingface_hub import snapshot_download
-    except ImportError:
-        logger.error(
-            "huggingface_hub is not installed — cannot auto-download model.\n"
-            "Install it with:  pip install huggingface_hub\n"
-            f"Then manually download from: https://huggingface.co/{repo_id}"
-        )
-        return False
-
-    try:
-        snapshot_download(
-            repo_id=repo_id,
-            local_dir=str(dest),
-            ignore_patterns=["*.msgpack", "flax_model*", "tf_model*", "*.h5"],
-        )
-        logger.info(f"Model downloaded to: {dest}")
-        return True
-    except Exception as e:
-        logger.error(f"Model download failed: {e}")
-        return False
-
-
-def _is_model_downloaded(model_name: str) -> bool:
-    base = _get_models_base()
-    model_path = base / model_name
-    if not model_path.is_dir():
-        return False
-    has_config = (model_path / "config.json").is_file()
-    has_weights = any(
-        f.suffix in {".safetensors", ".pt", ".pth", ".ckpt", ".bin"}
-        for f in model_path.iterdir()
-        if f.is_file()
-    )
-    return has_config or has_weights
-
-
-def get_model_names() -> list[str]:
-    base = _get_models_base()
-    names = []
-    for model_name in HF_MODELS.keys():
-        if _is_model_downloaded(model_name):
-            names.append(model_name)
-        else:
-            names.append(f"{model_name} (auto download)")
-    try:
-        for entry in sorted(base.iterdir()):
-            if not entry.is_dir():
-                continue
-            if entry.name in HF_MODELS:
-                continue
-            has_config = (entry / "config.json").is_file()
-            has_weights = any(
-                f.suffix in {".safetensors", ".pt", ".pth", ".ckpt", ".bin"}
-                for f in entry.iterdir()
-                if f.is_file()
-            )
-            if has_config or has_weights:
-                names.append(entry.name)
-    except OSError:
-        pass
-    return names
+_BUNDLED_TOKENIZER = Path(__file__).resolve().parents[1] / "assets" / "umt5-base"
 
 
 _AUTO_DOWNLOAD_SUFFIX = " (auto download)"
 
 
 def _strip_auto_download_suffix(name: str) -> str:
-    if name.endswith(_AUTO_DOWNLOAD_SUFFIX):
-        return name[: -len(_AUTO_DOWNLOAD_SUFFIX)]
-    return name
+    return name.removesuffix(_AUTO_DOWNLOAD_SUFFIX)
+
+
+def _model_roots() -> list[Path]:
+    return model_roots(MODELS_FOLDER_NAME, _get_models_base())
+
+
+def _has_file(folder: Path, name: str) -> bool:
+    path = folder / name
+    return path.is_file() and path.stat().st_size > 0
+
+
+def _has_tokenizer(folder: Path) -> bool:
+    return _has_file(folder, "tokenizer_config.json") and (
+        _has_file(folder, "tokenizer.json") or _has_file(folder, "spiece.model")
+    )
+
+
+def _get_tokenizer_path() -> Path:
+    return _model_roots()[0] / _LOCAL_TOKENIZER_DIR
+
+
+def _ensure_tokenizer_downloaded(tokenizer_model_id: str) -> Path:
+    """Reuse an existing tokenizer cache or the shared v1/v2 assets before downloading."""
+    if tokenizer_model_id != HF_TOKENIZER_ID:
+        raise ValueError(f"Expected {HF_TOKENIZER_ID}, got {tokenizer_model_id!r}. "
+                         "Place a matching tokenizer alongside your custom checkpoint.")
+    for root in _model_roots():
+        folder = root / _LOCAL_TOKENIZER_DIR
+        if _has_tokenizer(folder):
+            return folder
+    if _has_tokenizer(_BUNDLED_TOKENIZER):
+        return _BUNDLED_TOKENIZER
+
+    from huggingface_hub import snapshot_download
+
+    folder = _get_tokenizer_path()
+    logger.info("Downloading tokenizer %s to %s", tokenizer_model_id, folder)
+    snapshot_download(
+        repo_id=tokenizer_model_id,
+        local_dir=str(folder),
+        allow_patterns=["tokenizer.json", "tokenizer_config.json", "spiece.model",
+                        "special_tokens_map.json", "added_tokens.json"],
+    )
+    if not _has_tokenizer(folder):
+        raise FileNotFoundError(f"Incomplete tokenizer in {folder}. Expected tokenizer_config.json "
+                                "and tokenizer.json or spiece.model.")
+    return folder
+
+
+def _is_complete(folder: Path) -> bool:
+    if not _has_file(folder, "config.json"):
+        return False
+    try:
+        config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(config, dict) or config.get("model_type", "audiodit") != "audiodit":
+        return False
+    if folder.name == "LongCat-AudioDiT-3.5B-fp8" and not _has_file(folder, "fp8_scales.json"):
+        return False
+    if _has_file(folder, "model.safetensors"):
+        from safetensors import SafetensorError, safe_open
+
+        try:
+            with safe_open(folder / "model.safetensors", framework="pt", device="cpu") as f:
+                return bool(f.keys())
+        except (SafetensorError, OSError):
+            return False
+    if folder.name in HF_MODELS:
+        return False
+    # Keep support for locally supplied Hugging Face checkpoints.
+    if _has_file(folder, "pytorch_model.bin"):
+        return True
+    for name in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
+        if _has_file(folder, name):
+            try:
+                index = json.loads((folder / name).read_text(encoding="utf-8"))
+                shards = set(index["weight_map"].values())
+                return bool(shards) and all(Path(s).name == s and _has_file(folder, s) for s in shards)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                return False
+    return False
+
+
+def _auto_download_model(model_name: str = HF_DEFAULT_MODEL_NAME) -> bool:
+    if model_name not in HF_MODELS:
+        return False
+    folder = _model_roots()[0] / model_name
+    if _is_complete(folder):
+        return True
+    cfg = HF_MODELS[model_name]
+    logger.info("Downloading %s (%s) to %s", model_name, cfg["description"], folder)
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(
+        repo_id=cfg["repo_id"],
+        local_dir=str(folder),
+        allow_patterns=["config.json", "model.safetensors", "fp8_scales.json"],
+    )
+    return _is_complete(folder)
+
+
+def _is_model_downloaded(model_name: str) -> bool:
+    return any(_is_complete(root / model_name) for root in _model_roots())
+
+
+def get_model_names() -> list[str]:
+    # Choices are serialized into workflows and must survive the first download.
+    names = list(HF_MODELS)
+    for root in _model_roots():
+        try:
+            for entry in sorted(root.iterdir()):
+                if entry.name not in names and entry.name != _LOCAL_TOKENIZER_DIR and _is_complete(entry):
+                    names.append(entry.name)
+        except OSError as error:
+            if root.exists():
+                logger.warning("Unable to scan %s: %s", root, error)
+    return names
 
 
 def resolve_model_path(name: str) -> Path:
     name = _strip_auto_download_suffix(name)
-    path = _get_models_base() / name
-    if not path.is_dir() or not any(path.iterdir() if path.exists() else []):
-        if name in HF_MODELS:
-            logger.info(
-                f"Model '{name}' not found locally — "
-                "downloading from HuggingFace at inference time..."
-            )
-            if not _auto_download_model(name):
-                raise FileNotFoundError(
-                    f"Model '{name}' could not be downloaded.\n"
-                    f"Manually download from: https://huggingface.co/{HF_MODELS[name]['repo_id']}\n"
-                    f"Place it in: ComfyUI/models/{MODELS_FOLDER_NAME}/{name}/"
-                )
-        else:
-            raise FileNotFoundError(
-                f"Model folder not found: {path}\n"
-                f"Place your checkpoint in: "
-                f"ComfyUI/models/{MODELS_FOLDER_NAME}/{name}/"
-            )
-    return path
+    if not name or name in (".", "..") or Path(name).name != name or "\\" in name:
+        raise ValueError(f"Invalid AudioDiT model name: {name!r}")
+    for root in _model_roots():
+        folder = root / name
+        if _is_complete(folder):
+            return folder
+
+    folder = _model_roots()[0] / name
+    if name in HF_MODELS and _auto_download_model(name):
+        return folder
+    raise FileNotFoundError(f"Missing or incomplete AudioDiT checkpoint in {folder}. "
+                            "Expected config.json and model.safetensors, plus fp8_scales.json for FP8.")
+
+
+def _cpu_only() -> bool:
+    if "--cpu" in sys.argv:
+        return True
+    try:
+        from comfy.cli_args import args
+    except ImportError:
+        return False
+    return args.cpu
 
 
 def _supports_bfloat16() -> bool:
-    if not torch.cuda.is_available():
-        return False
-    try:
-        major, minor = torch.cuda.get_device_capability()
-        return major >= 8
-    except Exception:
-        return False
+    return not _cpu_only() and torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8
 
 
 def resolve_device(device_choice: str) -> tuple[str, torch.dtype]:
-    if device_choice == "auto":
-        if torch.cuda.is_available():
-            dtype = torch.bfloat16 if _supports_bfloat16() else torch.float16
-            return "cuda", dtype
-        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-            return "mps", torch.float16
-        logger.warning("No CUDA or MPS GPU detected — falling back to CPU.")
+    if _cpu_only() or device_choice == "cpu":
         return "cpu", torch.float32
-    if device_choice == "cuda":
-        dtype = torch.bfloat16 if _supports_bfloat16() else torch.float16
-        return "cuda", dtype
-    if device_choice == "mps":
+    if device_choice in ("auto", "cuda") and torch.cuda.is_available():
+        return "cuda", torch.bfloat16 if _supports_bfloat16() else torch.float16
+    if device_choice in ("auto", "mps") and torch.backends.mps.is_available():
         return "mps", torch.float16
+    logger.warning("Requested device %s is unavailable. Using CPU.", device_choice)
     return "cpu", torch.float32
 
 
 def resolve_precision(precision_choice: str, device: str) -> torch.dtype:
-    if precision_choice == "auto":
-        if device == "cuda":
-            return torch.bfloat16 if _supports_bfloat16() else torch.float16
-        elif device == "mps":
-            return torch.float16
-        else:
-            return torch.float32
-    if precision_choice == "bf16":
-        if device == "cuda" and not _supports_bfloat16():
-            logger.warning(
-                "bfloat16 requested but GPU does not support it (compute capability < 8.0). "
-                "Consider using 'fp16' instead."
-            )
-        return torch.bfloat16
+    if precision_choice == "fp32":
+        return torch.float32
+    if device == "cpu":
+        return torch.bfloat16 if precision_choice == "bf16" else torch.float32
     if precision_choice == "fp16":
         return torch.float16
-    return torch.float32
+    if device == "cuda" and _supports_bfloat16():
+        return torch.bfloat16
+    if precision_choice == "bf16":
+        logger.warning("BF16 is unavailable on %s. Using FP32.", device)
+        return torch.float32
+    return torch.float16
 
 
 def normalize_text(text: str) -> str:
@@ -306,540 +274,140 @@ def approx_duration_from_text(text: str, max_duration: float = 30.0) -> float:
     return min(max_duration, num_zh * ZH_DUR_PER_CHAR + num_en * EN_DUR_PER_CHAR)
 
 
-def patch_attention(model, attention: str, device: str):
-    if attention == "auto":
-        return
-
-    if device != "cuda":
-        if attention in ("sage_attention", "flash_attention"):
-            logger.warning(
-                f"{attention} is only supported on CUDA. "
-                f"Falling back to sdpa on {device}."
-            )
-            attention = "sdpa"
-
-    if attention == "sdpa":
-        _patch_sdpa(model)
-    elif attention == "flash_attention":
-        _patch_flash_attention(model)
-    elif attention == "sage_attention":
-        _patch_sage_attention(model)
-
-
-def _patch_sdpa(model):
-    import torch.nn.functional as F
-
-    def _self_attn_forward(self, x, mask=None, rope=None):
-        batch_size = x.shape[0]
-        query = self.to_q(x)
-        key = self.to_k(x)
-        value = self.to_v(x)
-        if self.qk_norm:
-            query = self.q_norm(query)
-            key = self.k_norm(key)
-        head_dim = self.inner_dim // self.heads
-        query = query.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        key = key.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        value = value.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        if rope is not None:
-            from audiodit.modeling_audiodit import _apply_rotary_emb
-
-            query = _apply_rotary_emb(query, rope)
-            key = _apply_rotary_emb(key, rope)
-        attn_mask = None
-        if mask is not None:
-            attn_mask = (
-                mask.unsqueeze(1)
-                .unsqueeze(1)
-                .expand(batch_size, self.heads, query.shape[-2], key.shape[-2])
-            )
-        x = F.scaled_dot_product_attention(
-            query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
-        )
-        x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
-        x = self.to_out[0](x)
-        x = self.to_out[1](x)
-        return x
-
-    def _cross_attn_forward(
-        self, x, cond, mask=None, cond_mask=None, rope=None, cond_rope=None
-    ):
-        from audiodit.modeling_audiodit import _apply_rotary_emb
-
-        batch_size = x.shape[0]
-        query = self.to_q(x)
-        key = self.to_k(cond)
-        value = self.to_v(cond)
-        if self.qk_norm:
-            query = self.q_norm(query)
-            key = self.k_norm(key)
-        head_dim = self.inner_dim // self.heads
-        query = query.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        key = key.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        value = value.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        if rope is not None:
-            query = _apply_rotary_emb(query, rope)
-        if cond_rope is not None:
-            key = _apply_rotary_emb(key, cond_rope)
-        attn_mask = None
-        if mask is not None:
-            attn_mask = (
-                cond_mask.unsqueeze(1).expand(-1, mask.shape[1], -1).unsqueeze(1)
-            )
-            attn_mask = attn_mask.expand(
-                batch_size, self.heads, query.shape[-2], key.shape[-2]
-            )
-        x = F.scaled_dot_product_attention(
-            query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
-        )
-        x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
-        x = self.to_out[0](x)
-        x = self.to_out[1](x)
-        return x
-
-    from audiodit.modeling_audiodit import AudioDiTSelfAttention, AudioDiTCrossAttention
-    import types
-
-    for module in model.modules():
-        if isinstance(module, AudioDiTSelfAttention):
-            module.forward = types.MethodType(_self_attn_forward, module)
-        elif isinstance(module, AudioDiTCrossAttention):
-            module.forward = types.MethodType(_cross_attn_forward, module)
-    logger.info("Patched all attention modules with SDPA.")
-
-
-def _patch_flash_attention(model):
-    import torch.nn.functional as F
-
-    # Try to import flash_attn package directly (more reliable than SDPA backend)
-    try:
-        from flash_attn import flash_attn_func
-        _has_flash_attn = True
-        logger.info("Using flash_attn package directly for FlashAttention.")
-    except ImportError:
-        _has_flash_attn = False
-
-    # Also try to import SDPA kernel for fallback (needed when flash_attn doesn't support masks)
-    _sdpa_kernel = None
-    _SDPBackend = None
-    try:
-        from torch.nn.attention import SDPBackend, sdpa_kernel as _sdpa_kernel_impl
-        _sdpa_kernel = _sdpa_kernel_impl
-        _SDPBackend = SDPBackend
-        if not _has_flash_attn:
-            logger.info("Using SDPA with FlashAttention backend preference.")
-    except ImportError:
-        if not _has_flash_attn:
-            logger.warning(
-                "FlashAttention requested but neither flash_attn package nor "
-                "torch.nn.attention.sdpa_kernel available. Falling back to default SDPA."
-            )
-            _patch_sdpa(model)
-            return
-
-    # Track if we've already warned about FlashAttention fallback
-    _flash_fallback_warned = False
-
-    def _self_attn_forward(self, x, mask=None, rope=None):
-        nonlocal _flash_fallback_warned
-        batch_size = x.shape[0]
-        query = self.to_q(x)
-        key = self.to_k(x)
-        value = self.to_v(x)
-        if self.qk_norm:
-            query = self.q_norm(query)
-            key = self.k_norm(key)
-        head_dim = self.inner_dim // self.heads
-        query = query.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        key = key.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        value = value.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        if rope is not None:
-            from audiodit.modeling_audiodit import _apply_rotary_emb
-
-            query = _apply_rotary_emb(query, rope)
-            key = _apply_rotary_emb(key, rope)
-
-        # FlashAttention from flash_attn package doesn't support attention masks
-        # Fall back to SDPA if mask is provided
-        if mask is not None:
-            attn_mask = (
-                mask.unsqueeze(1)
-                .unsqueeze(1)
-                .expand(batch_size, self.heads, query.shape[-2], key.shape[-2])
-            )
-            x = F.scaled_dot_product_attention(
-                query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
-            )
-        elif _has_flash_attn:
-            # Use flash_attn package directly - expects (batch, seqlen, nheads, headdim)
-            q = query.transpose(1, 2)  # (batch, seqlen, nheads, headdim)
-            k = key.transpose(1, 2)
-            v = value.transpose(1, 2)
-            x = flash_attn_func(q, k, v, dropout_p=0.0, causal=False)
-            x = x.transpose(1, 2)  # Back to (batch, nheads, seqlen, headdim)
-        elif _sdpa_kernel is not None:
-            # Use SDPA with FlashAttention preference
-            try:
-                with _sdpa_kernel(_SDPBackend.FLASH_ATTENTION):
-                    x = F.scaled_dot_product_attention(
-                        query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False
-                    )
-            except RuntimeError as e:
-                if "No available kernel" in str(e):
-                    if not _flash_fallback_warned:
-                        logger.warning(
-                            "FlashAttention not available in this PyTorch build. "
-                            "Falling back to default SDPA."
-                        )
-                        _flash_fallback_warned = True
-                    x = F.scaled_dot_product_attention(
-                        query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False
-                    )
-                else:
-                    raise
-        else:
-            # Fallback to plain SDPA
-            x = F.scaled_dot_product_attention(
-                query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False
-            )
-
-        x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
-        x = self.to_out[0](x)
-        x = self.to_out[1](x)
-        return x
-
-    def _cross_attn_forward(
-        self, x, cond, mask=None, cond_mask=None, rope=None, cond_rope=None
-    ):
-        nonlocal _flash_fallback_warned
-        from audiodit.modeling_audiodit import _apply_rotary_emb
-
-        batch_size = x.shape[0]
-        query = self.to_q(x)
-        key = self.to_k(cond)
-        value = self.to_v(cond)
-        if self.qk_norm:
-            query = self.q_norm(query)
-            key = self.k_norm(key)
-        head_dim = self.inner_dim // self.heads
-        query = query.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        key = key.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        value = value.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        if rope is not None:
-            query = _apply_rotary_emb(query, rope)
-        if cond_rope is not None:
-            key = _apply_rotary_emb(key, cond_rope)
-
-        # Cross-attention often has masks
-        attn_mask = None
-        if mask is not None:
-            attn_mask = (
-                cond_mask.unsqueeze(1).expand(-1, mask.shape[1], -1).unsqueeze(1)
-            )
-            attn_mask = attn_mask.expand(
-                batch_size, self.heads, query.shape[-2], key.shape[-2]
-            )
-
-        if attn_mask is not None:
-            # flash_attn doesn't support masks, use plain SDPA
-            x = F.scaled_dot_product_attention(
-                query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
-            )
-        elif _has_flash_attn:
-            # Use flash_attn package directly
-            q = query.transpose(1, 2)
-            k = key.transpose(1, 2)
-            v = value.transpose(1, 2)
-            x = flash_attn_func(q, k, v, dropout_p=0.0, causal=False)
-            x = x.transpose(1, 2)
-        elif _sdpa_kernel is not None:
-            # Use SDPA with FlashAttention preference
-            try:
-                with _sdpa_kernel(_SDPBackend.FLASH_ATTENTION):
-                    x = F.scaled_dot_product_attention(
-                        query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False
-                    )
-            except RuntimeError as e:
-                if "No available kernel" in str(e):
-                    if not _flash_fallback_warned:
-                        logger.warning(
-                            "FlashAttention not available in this PyTorch build. "
-                            "Falling back to default SDPA."
-                        )
-                        _flash_fallback_warned = True
-                    x = F.scaled_dot_product_attention(
-                        query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False
-                    )
-                else:
-                    raise
-        else:
-            # Fallback to plain SDPA
-            x = F.scaled_dot_product_attention(
-                query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False
-            )
-
-        x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
-        x = self.to_out[0](x)
-        x = self.to_out[1](x)
-        return x
-
-    from audiodit.modeling_audiodit import AudioDiTSelfAttention, AudioDiTCrossAttention
-    import types
-
-    patched = 0
-    for module in model.modules():
-        if isinstance(module, AudioDiTSelfAttention):
-            module.forward = types.MethodType(_self_attn_forward, module)
-            patched += 1
-        elif isinstance(module, AudioDiTCrossAttention):
-            module.forward = types.MethodType(_cross_attn_forward, module)
-            patched += 1
-    logger.info(f"Patched {patched} attention modules with FlashAttention.")
-
-
-def _patch_sage_attention(model):
-    try:
+def _attention_backend(attention: str):
+    if attention == "sage_attention":
         from sageattention import sageattn
-    except ImportError:
-        raise ImportError(
-            "SageAttention is not installed.\n"
-            "Install it with:  pip install sageattention\n"
-            "Then restart ComfyUI."
-        )
 
-    import torch.nn.functional as F
+        def kernel(q, k, v):
+            return sageattn(q, k, v, is_causal=False)
+    elif attention == "flash_attention":
+        try:
+            from flash_attn import flash_attn_func
+        except (ImportError, OSError):
+            from torch.nn.attention import SDPBackend, sdpa_kernel
 
-    def _self_attn_forward(self, x, mask=None, rope=None):
-        from audiodit.modeling_audiodit import _apply_rotary_emb
-
-        batch_size = x.shape[0]
-        query = self.to_q(x)
-        key = self.to_k(x)
-        value = self.to_v(x)
-        if self.qk_norm:
-            query = self.q_norm(query)
-            key = self.k_norm(key)
-        head_dim = self.inner_dim // self.heads
-        query = query.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        key = key.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        value = value.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
-        if rope is not None:
-            query = _apply_rotary_emb(query, rope)
-            key = _apply_rotary_emb(key, rope)
-        if mask is None:
-            x = sageattn(query, key, value, is_causal=False)
+            def kernel(q, k, v):
+                with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
+                    return F.scaled_dot_product_attention(q, k, v)
         else:
-            attn_mask = (
-                mask.unsqueeze(1)
-                .unsqueeze(1)
-                .expand(batch_size, self.heads, query.shape[-2], key.shape[-2])
-            )
-            x = F.scaled_dot_product_attention(
-                query, key, value, attn_mask=attn_mask, dropout_p=0.0, is_causal=False
-            )
-        x = x.transpose(1, 2).reshape(batch_size, -1, self.inner_dim).to(query.dtype)
-        x = self.to_out[0](x)
-        x = self.to_out[1](x)
-        return x
+            def kernel(q, k, v):
+                out = flash_attn_func(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2),
+                                      dropout_p=0.0, causal=False)
+                return out.transpose(1, 2)
+    else:
+        return F.scaled_dot_product_attention
 
-    from audiodit.modeling_audiodit import AudioDiTSelfAttention
-    import types
+    enabled = True
 
-    patched = 0
-    for module in model.modules():
-        if isinstance(module, AudioDiTSelfAttention):
-            module.forward = types.MethodType(_self_attn_forward, module)
-            patched += 1
-    logger.info(f"Patched {patched} self-attention modules with SageAttention.")
+    def dispatch(q, k, v, *, attn_mask=None, dropout_p=0.0, is_causal=False):
+        nonlocal enabled
+        if (enabled and attn_mask is None and not dropout_p and not is_causal
+                and q.dtype in (torch.float16, torch.bfloat16)):
+            try:
+                return kernel(q, k, v)
+            except torch.OutOfMemoryError:
+                raise
+            except (RuntimeError, NotImplementedError) as error:
+                logger.warning("%s unavailable for this model, using SDPA: %s", attention, error)
+                enabled = False
+        return F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask,
+                                               dropout_p=dropout_p, is_causal=is_causal)
 
-
-def _is_fp8_model(model_path: Path) -> bool:
-    return (model_path / "fp8_scales.json").is_file()
+    return dispatch
 
 
-def _has_safetensors_metadata(model_path: Path) -> bool:
-    """Check if safetensors file has proper format metadata.
+def patch_attention(model, attention: str, device: str):
+    from ..audiodit.modeling_audiodit import AudioDiTCrossAttention, AudioDiTSelfAttention
 
-    Original meituan-longcat models have safetensors without metadata,
-    which causes transformers.from_pretrained to fail.
-    """
-    from safetensors import safe_open
-
-    safetensors_path = model_path / "model.safetensors"
-    if not safetensors_path.exists():
-        return True  # No safetensors, let normal path handle it
-
+    if device != "cuda" and attention in ("flash_attention", "sage_attention"):
+        logger.warning("%s requires CUDA. Using SDPA on %s.", attention, device)
+        attention = "sdpa"
     try:
-        with safe_open(safetensors_path, framework="pt") as f:
-            metadata = f.metadata()
-            if metadata is None or metadata.get("format") is None:
-                return False
-            return True
-    except Exception:
-        return True  # If we can't check, assume it's fine
+        backend = _attention_backend(attention)
+    except (ImportError, OSError) as error:
+        logger.warning("Could not import %s. Using SDPA: %s", attention, error)
+        backend = F.scaled_dot_product_attention
+
+    for module in model.modules():
+        if isinstance(module, (AudioDiTSelfAttention, AudioDiTCrossAttention)):
+            module.attention_fn = backend
 
 
-def _load_model_direct(model_path: Path, model_class, torch_dtype):
-    """Load model by directly loading safetensors state dict.
+def _fp8_scales(model_path: Path, state: dict) -> dict:
+    expected = {key for key, weight in state.items() if weight.dtype == torch.float8_e4m3fn}
+    path = model_path / "fp8_scales.json"
+    if not expected and not path.exists():
+        return {}
+    if not path.is_file():
+        raise FileNotFoundError(f"FP8 weights require matching scales in {path}")
+    scales = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(scales, dict) or scales.keys() != expected:
+        raise ValueError(f"{path} must contain exactly one scale for each FP8 weight.")
+    for name, scale in scales.items():
+        if type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0:
+            raise ValueError(f"Invalid FP8 scale for {name} in {path}")
+    return scales
 
-    Fallback for safetensors files without format metadata.
-    """
+
+def _load_model_direct(model_path: Path, model_class, torch_dtype, *, auxiliary_dtype=None):
+    """Load the single-file v1 format without an intermediate full FP32 model."""
     from safetensors.torch import load_file
 
-    # Load config
-    config = model_class.config_class.from_pretrained(str(model_path))
+    config = model_class.config_class.from_pretrained(str(model_path), local_files_only=True)
+    with torch.device("meta"):
+        model = model_class(config)
+    state = load_file(str(model_path / "model.safetensors"), device="cpu")
+    scales = _fp8_scales(model_path, state)
+    for name, tensor in state.items():
+        dtype = (auxiliary_dtype or torch_dtype) if name.startswith(("text_encoder.", "vae.")) else torch_dtype
+        if name in scales:
+            state[name] = tensor.to(dtype).mul_(scales[name])
+        elif tensor.dtype in (torch.float32, torch.float16, torch.bfloat16):
+            state[name] = tensor.to(dtype)
+        else:
+            raise ValueError(f"Unsupported AudioDiT weight format for {name}: {tensor.dtype}")
 
-    # Create model with config
-    model = model_class(config)
-
-    # Load state dict directly from safetensors
-    safetensors_path = model_path / "model.safetensors"
-    if safetensors_path.exists():
-        state_dict = load_file(str(safetensors_path))
-        model.load_state_dict(state_dict, strict=False)
-        logger.info(f"Loaded model directly from safetensors (no metadata)")
-    else:
-        raise FileNotFoundError(f"No model.safetensors found in {model_path}")
-
+    # Safetensors stores the shared UMT5 embedding once. assign=True replaces
+    # Parameters, so restore the alias after loading and before device transfer.
+    shared = "text_encoder.shared.weight"
+    tokens = "text_encoder.encoder.embed_tokens.weight"
+    if tokens in state:
+        state.setdefault(shared, state[tokens])
+    elif shared in state:
+        state[tokens] = state[shared]
+    model.load_state_dict(state, strict=True, assign=True)
+    model.text_encoder.shared.weight = model.text_encoder.encoder.embed_tokens.weight
     return model
 
 
 def load_model(model_name: str, device: str, precision: str, attention: str):
-    model_name = _strip_auto_download_suffix(model_name)
+    from ..audiodit import AudioDiTModel
+    from transformers import AutoTokenizer
+
     model_path = resolve_model_path(model_name)
     device_str, _ = resolve_device(device)
     dtype = resolve_precision(precision, device_str)
+    # FP16 overflows in UMT5 and risks distortion in the decoder.
+    auxiliary_dtype = dtype
+    if dtype == torch.float16:
+        auxiliary_dtype = torch.bfloat16 if device_str == "cuda" and _supports_bfloat16() else torch.float32
+    logger.info("Loading %s on %s (DiT %s, UMT5/VAE %s)", model_path, device_str, dtype, auxiliary_dtype)
 
-    import audiodit
-    from audiodit import AudioDiTModel
-    from transformers import AutoTokenizer
+    if (model_path / "model.safetensors").is_file():
+        model = _load_model_direct(model_path, AudioDiTModel, dtype, auxiliary_dtype=auxiliary_dtype)
+    else:
+        # Legacy local HF model directories. Published v1 weights all use the single file above.
+        model = AudioDiTModel.from_pretrained(str(model_path), local_files_only=True, torch_dtype=auxiliary_dtype)
+        model.transformer.to(dtype=dtype)
 
-    fp8 = _is_fp8_model(model_path)
-
-    logger.info(f"Loading LongCat-AudioDiT from: {model_path}")
-    if fp8:
-        logger.info("FP8 model detected — will dequantize to BF16")
-    logger.info(f"Device: {device_str}, Precision: {dtype}")
-
-    torch_device = torch.device(device_str)
-
-    import warnings
-    import transformers
-    prev_verbosity = transformers.logging.get_verbosity()
-    transformers.logging.set_verbosity_error()
-
-    # Check if safetensors has proper metadata (original meituan models don't)
-    has_metadata = _has_safetensors_metadata(model_path)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        if has_metadata:
-            # Normal loading path - safetensors has proper metadata
-            # torch_dtype=bfloat16 ensures fp8 tensors in safetensors are
-            # properly converted to bf16 during loading by transformers
-            model = AudioDiTModel.from_pretrained(
-                str(model_path), torch_dtype=torch.bfloat16,
-            )
-        else:
-            # Fallback for safetensors without metadata (original meituan models)
-            logger.info("Safetensors has no format metadata — using direct loading")
-            model = _load_model_direct(model_path, AudioDiTModel, torch.bfloat16)
-    transformers.logging.set_verbosity(prev_verbosity)
-
-    # Fix weight_norm params (weight_g/weight_v) that from_pretrained fails to load
-    safetensors_path = model_path / "model.safetensors"
-    if safetensors_path.exists():
-        from safetensors.torch import load_file
-
-        sd = load_file(str(safetensors_path))
-        wn_keys = {k: v for k, v in sd.items() if "weight_g" in k or "weight_v" in k}
-        if wn_keys:
-            model.load_state_dict(wn_keys, strict=False)
-            logger.info(f"Fixed {len(wn_keys)} weight_norm params")
-
-        # Dequantize FP8 weights using per-tensor scales
-        # from_pretrained does NOT convert fp8→bf16, leaving fp8 params that
-        # can't do arithmetic. We dequantize: weight_bf16 = weight_fp8.to(bf16) * scale
-        if fp8:
-            import json
-            scales_file = model_path / "fp8_scales.json"
-            if scales_file.exists():
-                with open(scales_file) as f:
-                    fp8_scales = json.load(f)
-                dequantized = 0
-                for name, scale_val in fp8_scales.items():
-                    if name not in sd:
-                        continue
-                    tensor = sd[name]
-                    if tensor.dtype != torch.float8_e4m3fn:
-                        continue
-                    # Dequantize: cast to bf16 then multiply by scale
-                    deq = tensor.to(torch.bfloat16) * scale_val
-                    # Navigate to parent module and replace parameter
-                    parts = name.split(".")
-                    obj = model
-                    for p in parts[:-1]:
-                        if p.isdigit():
-                            obj = obj[int(p)]
-                        else:
-                            obj = getattr(obj, p)
-                    attr_name = parts[-1]
-                    old_param = getattr(obj, attr_name)
-                    # Must replace entire Parameter (not copy_) because
-                    # old param is fp8 and copy_ would cast bf16→fp8
-                    new_param = nn.Parameter(deq, requires_grad=False)
-                    setattr(obj, attr_name, new_param)
-                    dequantized += 1
-                if dequantized > 0:
-                    logger.info(
-                        f"Dequantized {dequantized} FP8 tensors to BF16 "
-                        f"(saves ~{dequantized * 2:.0f}MB download vs bf16 model)"
-                    )
-
-    # Always keep VAE in bf16 on CUDA to avoid precision loss in audio decoder
-    vae_dtype = torch.bfloat16 if device_str == "cuda" else torch.float32
-
-    # Convert text_encoder and transformer to requested dtype
-    # Text encoder stays in bf16 minimum — UMT5 layer_norm overflows in fp16
-    _DTYPE_RANK = {torch.float16: 1, torch.bfloat16: 2, torch.float32: 3}
-    text_encoder_dtype = dtype if _DTYPE_RANK.get(dtype, 0) >= _DTYPE_RANK[torch.bfloat16] else torch.bfloat16
-    if hasattr(model, "text_encoder"):
-        model.text_encoder.to(text_encoder_dtype)
-    if hasattr(model, "transformer"):
-        model.transformer.to(dtype)
-    # VAE always stays in bf16 on CUDA for audio quality
-    if hasattr(model, "vae"):
-        model.vae.to(vae_dtype)
-    model.to(torch_device)
-
-    model.eval()
-
-    # Load tokenizer from persistent local cache (works fully offline after first download)
-    tokenizer_source = _ensure_tokenizer_downloaded(model.config.text_encoder_model)
-    tokenizer = AutoTokenizer.from_pretrained(
-        tokenizer_source, local_files_only=isinstance(tokenizer_source, Path)
+    tokenizer_source = model_path if _has_tokenizer(model_path) else _ensure_tokenizer_downloaded(
+        model.config.text_encoder_model
     )
-
-    if attention != "auto":
+    tokenizer = AutoTokenizer.from_pretrained(str(tokenizer_source), local_files_only=True)
+    if attention not in ("auto", "sdpa"):
         patch_attention(model, attention, device_str)
-
-    model._vbar_active = False
-    model._aimdo_auto = False
-    if device_str == "cuda":
-        try:
-            from .model_cache import _detect_vbar
-
-            vbar_avail, aimdo_avail = _detect_vbar()
-            if vbar_avail:
-                model._vbar_active = True
-                logger.info("ComfyUI Dynamic VRAM (VBAR explicit) detected")
-            elif aimdo_avail:
-                model._aimdo_auto = True
-                logger.info("ComfyUI Dynamic VRAM (aimdo auto-allocator) detected")
-        except Exception:
-            pass
-
-    return model, tokenizer
+    # The cache hands CPU weights to ComfyUI for placement and offloading.
+    return model.eval(), tokenizer
 
 
 def numpy_audio_to_comfy(audio_np: np.ndarray, sample_rate: int) -> dict:

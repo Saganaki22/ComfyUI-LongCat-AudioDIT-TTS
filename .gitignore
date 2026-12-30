@@ -5,3 +5,9 @@ nul
 dist/
 build/
 .claude/
+.pytest_cache/
+checkpoints/
+*.safetensors
+*.safetensors.incomplete
+.incomplete
+.longcat-*/

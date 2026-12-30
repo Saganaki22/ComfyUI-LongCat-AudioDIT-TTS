@@ -1,0 +1,5 @@
+Google UMT5
+  This model bundle includes a UMT5 text encoder and the Google UMT5 tokenizer.
+  The upstream UMT5 checkpoint and tokenizer are distributed under Apache-2.0.
+  See LICENSE-APACHE-2.0 for the license text.
+  https://huggingface.co/google/umt5-base

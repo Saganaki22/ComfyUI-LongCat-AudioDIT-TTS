@@ -1,334 +1,110 @@
-<div align="center">
-  <h1>ComfyUI-LongCat-AudioDIT-TTS</h1>
+# ComfyUI-LongCat-AudioDIT-TTS · v0.2.0
 
-  <p>
-    ComfyUI 自定义节点
-    <b><em>LongCat-AudioDiT — 基于扩散模型的零样本文本转语音</em></b>
-  </p>
-  <p>
-    <a href="https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B"><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model_(FP32)-blue' alt="HF Model FP32"></a>
-    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16"><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model_(BF16)-orange' alt="HF Model BF16"></a>
-    <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8"><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model_(FP8)-purple' alt="HF Model FP8"></a>
-    <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-    <img src="https://img.shields.io/badge/version-0.1.8-blue" alt="Version">
-  </p>
-</div>
+[English](README.md) · [在 Hugging Face 下载 AudioDiT2 模型](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main) · [AudioDiT2 示例工作流](example_workflows/LongCat-AudioDiT2_NAR.json) · [初代示例工作流](example_workflows/LongCat-AudioDIT-TTS_example_workflow.json)
 
+在 ComfyUI 中合成中英文语音、克隆音色，或让多位说话人轮流对话。输出为 24 kHz 单声道 `AUDIO`，可直接连接 **Preview Audio** 或 **Save Audio**。
 
-<img width="1813" height="1166" alt="Screenshot 2026-03-30 210100" src="https://github.com/user-attachments/assets/1ba808d2-97c1-4a58-bf67-a72353c58a7a" />
+本版新增 **LongCat-AudioDiT2 NAR 3.5B** 的 NFT 和 DMDR 两种模型，保留初代 AudioDiT 的三个节点和原有模型目录。暂不支持 AudioDiT2 AR 2.5B。
 
----
+## 0.2.0 新增节点
 
-## 概述
+| 节点 | 用途 |
+|---|---|
+| **LongCat AudioDiT2 Load Model** | 加载一个 NFT 或 DMDR 权重文件，可选 BF16 或 INT8 ConvRot。两个合成节点可共用同一加载器。 |
+| **LongCat AudioDiT2 TTS & Voice Clone** | 输入文字生成语音。连接 `prompt_audio` 并在 `prompt_text` 中填写对应原文，即可克隆音色。 |
+| **LongCat AudioDiT2 Multi-Speaker TTS** | 为 2–10 位说话人分别提供参考音频和原文，按说话人标签合成对话。 |
 
-**LongCat-AudioDiT** 是美团推出的基于扩散模型的文本转语音模型，采用 DiT（扩散 Transformer）架构和 ODE Euler 求解器生成高质量语音。支持从参考音频进行零样本声音克隆，无需任何微调。
+本版还修复了初代工作流中模型选择、FP8 缩放、参考音频归一化及模型卸载的问题。初代新建节点默认使用 BF16，已有工作流保留原来的模型选择。升级时更新同一插件并重启 ComfyUI 即可。
 
-本 ComfyUI 封装提供原生节点化集成：
-- **零样本 TTS** — 从文本输入生成语音
-- **声音克隆** — 从参考音频克隆声音（建议 3-15 秒）
-- **多说话人对话合成** — 使用多个克隆声音生成对话
-- **24kHz 输出** — 广播级音质
+## 安装或升级
 
-> ⚠️ **生成音频时长限制：** 模型支持生成最长 **60 秒** 的音频，但较长的输出可能会出现词语重复或漏词的问题。为获得最佳效果，建议将生成音频控制在 **15-30 秒** 范围内。（注：此处指的是*输出*音频时长，而非输入的参考音频时长。）
-
----
-
-## 特性
-
-- **零样本声音克隆** — 从短参考音频克隆任意声音
-- **多说话人 TTS** — 使用 `[speaker_N]:` 标签生成多声音对话
-- **基于扩散的生成** — DiT Transformer 配合 ODE Euler 求解器生成高质量音频
-- **FP8 / FP16 / BF16 / FP32 支持** — FP8 模型自动反量化为 BF16；FP16 仅支持 TTS（声音克隆需要 BF16）
-- **原生 ComfyUI 集成** — AUDIO 连线输入、进度条、中断支持
-- **智能自动下载** — 首次使用时自动从 HuggingFace 下载模型权重
-- **智能缓存** — 可选模型缓存，运行间隙自动卸载到 CPU
-- **优化的注意力机制** — 支持 SDPA、SageAttention 后端
-- **自动安装依赖** — 启动时自动安装缺失的包
-
----
-
-## 系统要求
-
-- **GPU:** NVIDIA GPU，bf16 模型需要 **8GB+ 显存**，fp32 模型需要 **16GB+ 显存**
-- **CPU:** 支持但速度较慢
-- **MPS:** 实验性支持
-- **Python:** 3.10+
-- **CUDA:** 11.8+（GPU 推理需要）
-
----
-
-## 模型
-
-| 模型 | 显存 | 描述 |
-|-------|------|-------------|
-| **LongCat-AudioDiT-1B** | ~6-8GB | 10亿参数 (FP32) — 最小模型，显存需求低 |
-| **LongCat-AudioDiT-3.5B-bf16** | ~10-14GB | BF16 量化（推荐）— 质量与显存的最佳平衡 |
-| **LongCat-AudioDiT-3.5B-fp8** | ~8-12GB | FP8 量化 — 最小下载体积，加载时反量化为 BF16 |
-| **LongCat-AudioDiT-3.5B** | ~20GB | FP32 原版 — 最高质量，需要更多显存 |
-
-首次使用时自动从 HuggingFace 下载：
-- [meituan-longcat/LongCat-AudioDiT-1B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B) — 10亿参数模型
-- [meituan-longcat/LongCat-AudioDiT-3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B) — 原版 FP32 模型
-- [drbaph/LongCat-AudioDiT-3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16) — BF16 量化版
-- [drbaph/LongCat-AudioDiT-3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8) — FP8 量化版
-
----
-
-## 安装
-
-<details>
-<summary><b>点击展开安装方法</b></summary>
-
-### 方法 1：ComfyUI Manager（推荐）
-
-1. 打开 ComfyUI Manager
-2. 搜索 "LongCat-AudioDiT"
-3. 点击安装
-4. 重启 ComfyUI
-
-### 方法 2：手动安装
+在 ComfyUI Manager 中搜索 `LongCat-AudioDiT`，安装或更新后重启 ComfyUI。手动安装可运行以下命令。
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/saganaki22/ComfyUI-LongCat-AudioDIT-TTS.git
-cd ComfyUI-LongCat-AudioDIT-TTS
-pip install -r requirements.txt
+git clone https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS.git
 ```
 
-</details>
+手动升级时，在插件目录更新代码并重启 ComfyUI 即可。插件使用当前 ComfyUI 自带的 Python、PyTorch、Transformers 和音频处理库，无需额外安装依赖，也不会自行更改版本。使用 INT8 ConvRot 需要支持 `int8_tensorwise` 和 ConvRot 的 ComfyUI 及 Comfy Kitchen。若当前版本不支持，可选择 BF16。
 
----
+## 第一次使用 AudioDiT2
 
-## 快速开始
+1. 将 [示例工作流](example_workflows/LongCat-AudioDiT2_NAR.json) 拖入 ComfyUI。工作流已连接 **LongCat AudioDiT2 Load Model** → **LongCat AudioDiT2 TTS & Voice Clone** → **Preview Audio**。
+2. 建议先选 `LongCat-AudioDiT2-NAR-3.5B-NFT-bf16`，`device` 和 `precision` 保持 `auto`。**默认关闭下载。** 若本地缺少模型，开启 `download_if_missing` 后运行一次，加载器会从 [Hugging Face](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main) 仅下载所选的一个权重文件。下载完成后可关闭该选项，离线使用。
+3. 在 `text` 中填写要合成的内容。纯文本生成时，`prompt_audio` 和 `prompt_text` 都留空。克隆音色时，将 **Load Audio** 连接到 `prompt_audio`，并在 `prompt_text` 中准确填写录音原文。
+4. `duration_seconds=0` 会按文字估算时长，也可指定新生成语音的秒数。**参考录音与生成语音合计最多 60 秒**，长文建议分段。固定非零 `seed` 可复用随机种子，设为 `0` 则每次随机。
 
-### 节点概览
+### 模型选择与磁盘空间
 
-| 节点 | 描述 |
-|------|-------------|
-| **LongCat AudioDiT TTS** | 文本转语音合成 |
-| **LongCat AudioDiT Voice Clone TTS** | 从参考音频克隆声音 |
-| **LongCat AudioDiT Multi-Speaker TTS** | 多说话人对话合成 |
+克隆音色建议先试 NFT。它使用 16 个时间点进行 15 次欧拉更新。DMDR 采用两步蒸馏采样，适合快速试听。
 
-### 基本工作流程
+**每个版本只需一个权重文件。** 插件已内置模型配置和 UMT5 分词器。手动安装时，从 [drbaph/LongCat-AudioDiT2-NAR-ComfyUI](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main) 下载下表中的任意一个文件，保留原文件名，直接放入 `ComfyUI/models/audiodit2/`。
 
-1. **下载模型**
-   - 首次使用时自动从 HuggingFace 下载
-   - 或手动放置在 `ComfyUI/models/audiodit/`
+| 从 Hugging Face 下载 | 大小 | 用途 |
+| --- | ---: | --- |
+| [`LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors?download=true) | 7.67 GB | 音色克隆 |
+| [`LongCat-AudioDiT2-NAR-3.5B-NFT-int8-convrot.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-NFT-int8-convrot.safetensors?download=true) | 4.48 GB | 较小的 NFT 权重 |
+| [`LongCat-AudioDiT2-NAR-3.5B-DMDR-bf16.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-DMDR-bf16.safetensors?download=true) | 7.67 GB | 快速试听 |
+| [`LongCat-AudioDiT2-NAR-3.5B-DMDR-int8-convrot.safetensors`](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/resolve/main/LongCat-AudioDiT2-NAR-3.5B-DMDR-int8-convrot.safetensors?download=true) | 4.48 GB | 较小的两步采样模型 |
 
-2. **文本转语音**
-   - 添加 `LongCat AudioDiT TTS` 节点
-   - 输入文本
-   - 运行！
+例如，NFT BF16 的完整路径为 `ComfyUI/models/audiodit2/LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors`。加载器也支持旧版目录结构 `models/audiodit2/<下拉框中的模型名>/model.safetensors`，已有模型无需移动。
 
-3. **声音克隆**
-   - 添加 `LongCat AudioDiT Voice Clone TTS` 节点
-   - 连接参考音频（建议 3-15 秒）
-   - 可选：提供参考音频的文本转录
-   - 输入要用克隆声音合成的文本
-   - 运行！
+- **存储格式**　BF16 包中的 VAE 以 FP16 保存。INT8 ConvRot 从原始 FP32 权重直接转换，仅量化 DiT 中的 320 个投影矩阵，旋转分组大小为 256，按输出通道保存缩放因子。
+- **INT8 计算**　使用 ComfyUI 原生的 `int8_tensorwise` 算子。在受支持的设备上，Comfy Kitchen 对激活值进行旋转和动态量化，再执行 INT8 矩阵乘法。若 ComfyUI 禁用了 INT8 计算（如本次测试所用的 CPU），则按层反量化权重。加载模型时可在 ComfyUI 控制台查看启用的模式。
+- **计算精度**　`precision=auto` 在 CPU 上使用 FP32，在支持 BF16 的 CUDA 设备上使用 BF16，此时 VAE 使用 FP16。选择 `fp32` 只会改变浮点运算精度，仍使用所选的 BF16 或 INT8 文件。
+- **显存管理**　插件通过 ComfyUI 的 ModelPatcher 管理模型。ComfyUI 已启用动态显存管理且 AIMDO 可用时，插件可使用动态加载。
 
-4. **多说话人**
-   - 添加 `LongCat AudioDiT Multi-Speaker TTS` 节点
-   - 设置说话人数量
-   - 为每个说话人连接参考音频
-   - 在文本中使用 `[speaker_1]:`、`[speaker_2]:` 标签
-   - 运行！
+### 使用其他硬盘上的模型
 
----
+可在 ComfyUI 的 `extra_model_paths.yaml` 中添加以下配置，修改路径后重启。初代模型存放在 `audiodit` 目录的各个模型子目录里，二代的权重文件直接放在 `audiodit2` 指定的目录里。
 
-## 节点参考
-
-### LongCat AudioDiT TTS
-
-基础文本转语音合成。
-
-**输入：**
-- `model_path`: 模型选择（首次使用自动下载）
-- `text`: 要合成的文本
-- `steps`: ODE Euler 步数（4-64，默认 16）
-- `guidance_strength`: CFG/APG 引导强度（0-10，默认 4.0）
-- `guidance_method`: 引导方法（`cfg` 或 `apg`）
-- `device`: 计算设备（`auto`、`cuda`、`cpu`、`mps`）
-- `dtype`: 模型精度（`auto`、`bf16`、`fp16`、`fp32`）
-- `attention`: 注意力实现（`auto`、`sdpa`、`sage_attention`、`flash_attention`）
-- `seed`: 随机种子（0 = 随机）
-- `keep_model_loaded`: 在运行间隙保持模型加载
-
-**输出：**
-- `audio`: 生成的语音（AUDIO）
-
----
-
-### LongCat AudioDiT Voice Clone TTS
-
-从参考音频克隆声音。
-
-**输入：**
-- 所有 TTS 的输入，加上：
-- `prompt_audio`: 用于克隆的参考音频（AUDIO）
-- `prompt_text`: 参考音频的文本转录（提高质量）
-
-**输出：**
-- `audio`: 克隆声音生成的语音（AUDIO）
-
----
-
-### LongCat AudioDiT Multi-Speaker TTS
-
-多说话人对话合成，支持动态说话人输入（ComfyUI v3）或固定槽位（v2 兼容）。
-
-**输入：**
-- 所有 Voice Clone TTS 的输入，加上：
-- `num_speakers`: 说话人数量（2-10）
-- `speaker_N_audio`: 每个说话人的参考音频
-- `speaker_N_ref_text`: 每个说话人参考音频的文本转录
-- `pause_after_speaker`: 说话人之间的静音时长（默认 0.4 秒）
-
-**文本格式：**
-```
-[speaker_1]: 你好，我是说话人一。
-[speaker_2]: 我是说话人二！
+```yaml
+longcat_models:
+  is_default: true
+  audiodit: D:/Models/audiodit
+  audiodit2: E:/Speech/LongCat2
 ```
 
-**输出：**
-- `audio`: 生成的多说话人对话（AUDIO）
+加载器会先检查所有路径，找不到模型时才下载到该类别的第一个注册目录。可用 `is_default: true` 指定优先路径。如果已有配置只映射了 `D:/Models/checkpoints` 等标准目录，插件也会查找同级已存在的 `audiodit` 和 `audiodit2` 文件夹。这些自动发现的目录仅用于读取。插件不会修改 YAML 文件。
 
----
+### 从官方 FP32 分片自行转换（可选）
 
-## 参数说明
+直接下载上表中的权重即可跳过此步骤。如需自行转换，请从 [官方 NAR 仓库](https://huggingface.co/meituan-longcat/LongCat-AudioDiT2-NAR-3.5B/tree/main) 获取 `nft/` 或 `dmdr/` 目录的全部文件，包括索引、分词器和许可文件。每个版本的 FP32 源文件约为 15.34 GB，另需预留输出文件所占的空间。
 
-| 参数 | 描述 | 推荐值 |
-|-----------|-------------|-------------|
-| **steps** | ODE Euler 求解器步数 | `16`（平衡），`32`（更高质量） |
-| **guidance_strength** | 引导强度 | `4.0`（平衡），更高 = 更多引导 |
-| **guidance_method** | 引导算法 | `cfg`（TTS），`apg`（声音克隆） |
-| **dtype** | 模型精度 | `auto` 或 `bf16`（推荐） |
-| **attention** | 注意力后端 | `auto`（默认），`sage_attention`（最快） |
-| **keep_model_loaded** | 在运行间隙缓存模型 | `True` 用于重复使用 |
-
-> **精度说明：** FP16 在 float16 中运行 Transformer，同时保持文本编码器在 BF16（UMT5 layer_norm 在 fp16 中会溢出），ODE 步数在 fp32 中累积。FP8 模型在加载时反量化为 BF16。为获得最佳效果，请使用 `auto` 或 `bf16`。
-
-> ⚠️ **FP16 不支持声音克隆：** Voice Clone TTS 和 Multi-Speaker TTS 节点会自动将 FP16 升级为 BF16。这是必需的，因为潜在条件路径（编码参考音频）在 FP16 中会导致数值溢出，产生 NaN 值并在 ODE 求解器中级联传播，最终产生静音输出。基础 TTS 可以使用 FP16，因为它使用零潜在向量作为条件。如果您为声音克隆选择 FP16，您会看到警告，节点将自动使用 BF16。
-
----
-
-## 文件结构
-
-```
-ComfyUI/
-├── models/
-│   └── audiodit/
-│       ├── LongCat-AudioDiT-3.5B/          # FP32 模型（自动下载）
-│       ├── LongCat-AudioDiT-3.5B-bf16/     # BF16 模型（自动下载）
-│       └── LongCat-AudioDiT-3.5B-fp8/      # FP8 模型（自动下载）
-└── custom_nodes/
-    └── ComfyUI-LongCat-AudioDIT-TTS/
-        ├── __init__.py                      # 节点注册 + 自动安装
-        ├── pyproject.toml
-        ├── requirements.txt
-        ├── nodes/
-        │   ├── tts_node.py                  # TTS 节点
-        │   ├── voice_clone_node.py          # 声音克隆节点
-        │   ├── multi_speaker_node.py         # 多说话人节点
-        │   ├── loader.py                    # 模型加载 + 注意力补丁
-        │   └── model_cache.py               # 缓存 + 卸载逻辑
-        └── audiodit/
-            ├── __init__.py                  # AutoConfig/AutoModel 注册
-            ├── modeling_audiodit.py         # AudioDiT 模型实现
-            ├── configuration_audiodit.py    # 配置类
-            ├── fp8_linear.py                # FP8 层（未使用，保留供参考）
-            └── utils.py
-```
-
----
-
-## 故障排除
-
-<details>
-<summary><b>点击展开故障排除指南</b></summary>
-
-### 模型没有下载？
-
-手动从 HuggingFace 下载：
-```bash
-pip install -U huggingface_hub
-
-# 1B 模型（最小）
-huggingface-cli download meituan-longcat/LongCat-AudioDiT-1B --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-1B
-
-# BF16 模型（推荐）
-huggingface-cli download drbaph/LongCat-AudioDiT-3.5B-bf16 --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-3.5B-bf16
-
-# FP32 模型
-huggingface-cli download meituan-longcat/LongCat-AudioDiT-3.5B --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-3.5B
-
-# FP8 模型
-huggingface-cli download drbaph/LongCat-AudioDiT-3.5B-fp8 --local-dir ComfyUI/models/audiodit/LongCat-AudioDiT-3.5B-fp8
-```
-
-### 节点没有加载 / 缺少依赖？
-
-所有必需的包在首次启动时自动安装。如果节点加载失败，**重启 ComfyUI 一次** — 安装程序在节点注册之前运行。如果重启后仍然失败，手动安装：
+在 `ComfyUI/custom_nodes/ComfyUI-LongCat-AudioDIT-TTS/` 中运行 [CPU 转换工具](tools/convert_nar.py)。按需选择一条命令，将源路径替换为实际路径。输出文件名应与加载器中的模型名对应。
 
 ```bash
-pip install -r requirements.txt
+python tools/convert_nar.py /path/to/nft ../../models/audiodit2/LongCat-AudioDiT2-NAR-3.5B-NFT-bf16.safetensors --format bf16
+python tools/convert_nar.py /path/to/dmdr ../../models/audiodit2/LongCat-AudioDiT2-NAR-3.5B-DMDR-int8-convrot.safetensors --format int8-convrot
 ```
 
-### FP16 / FP8 产生静音输出？
+## 多人对话
 
-FP8 模型在加载时反量化为 BF16 — 598 个 FP8 张量使用 `fp8_scales.json` 中的逐张量缩放因子转换。FP16 在 float16 中运行 Transformer，ODE 累积在 fp32 中进行。两者都应产生清晰的音频。
+将加载器连接到 **LongCat AudioDiT2 Multi-Speaker TTS**。设置 `num_speakers`（2–10），为每位说话人提供 `speaker_N_audio` 和对应录音原文 `speaker_N_ref_text`。每轮从新的一行开始。
 
-**重要：** FP16 **不支持** Voice Clone TTS 和 Multi-Speaker TTS。这些节点会自动将 FP16 升级为 BF16，因为来自参考音频的潜在条件在 FP16 中会导致数值溢出，进而导致 NaN 传播和静音输出。如果您为这些节点选择 FP16，您会看到警告消息。
-
-### 显存不足？
-
-- 使用 **bf16 模型**（~7GB 显存）
-- 设置 `keep_model_loaded=False`
-- 启用 `offload_to_cpu` — 模型在运行间隙移动到 CPU
-
-### 模型没有卸载？
-
-在 ComfyUI 中点击"释放模型和节点缓存"总是会完全卸载模型，无论 `keep_model_loaded` 设置如何。该设置仅控制生成运行之间的自动卸载行为。
-
-### 音频有噪音 / 嘶嘶声？
-
-- 确保 `dtype` 设置为 `auto` 或 `bf16` 以获得最佳质量
-- VAE 音频解码器在 CUDA 上始终保持在 BF16 以保证音质
-- FP16 和 FP8 虽然支持，但 `bf16` 或 `auto` 能提供最一致的结果
-
-### 声音克隆质量差？
-
-如果您的参考音频太响（削波）或音量不一致，声音克隆质量会受影响。在使用前将参考音频归一化到 -3dB 到 -6dB 峰值：
-
-```python
-# 快速归一化脚本
-import librosa
-import soundfile as sf
-
-audio, sr = librosa.load("reference.wav", sr=24000, mono=True)
-peak = audio.max()
-target_peak = 0.5  # -6dB
-audio = audio * (target_peak / peak)
-sf.write("reference_normalized.wav", audio, sr)
+```text
+[speaker_1]: 雨停了，要不要去河边走走？
+[speaker_2]: 好啊，我去拿件外套。
 ```
 
-</details>
+节点逐轮生成后拼接，`pause_after_speaker` 控制轮次间的停顿，默认 0.4 秒。每轮单独计算时长上限。参考音频建议选用 3–15 秒清晰的人声，节点会混为单声道、重采样并将峰值归一化至 −6 dBFS。
 
----
+## 继续使用初代 AudioDiT
 
-## 链接
+原工作流可继续使用 **LongCat AudioDiT TTS**、**LongCat AudioDiT Voice Clone TTS** 和 **LongCat AudioDiT Multi-Speaker TTS**。初代节点仍会在首次运行时自动下载所选模型，也可以手动将模型目录放入 `ComfyUI/models/audiodit/`。
 
-### HuggingFace
-- **1B 模型:** [meituan-longcat/LongCat-AudioDiT-1B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B)
-- **原版模型 (FP32):** [meituan-longcat/LongCat-AudioDiT-3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B)
-- **BF16 模型:** [drbaph/LongCat-AudioDiT-3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16)
-- **FP8 模型:** [drbaph/LongCat-AudioDiT-3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8)
+| 初代模型与下载链接 | 每轮时长上限（含参考音频） |
+| --- | ---: |
+| [LongCat-AudioDiT-1B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B) | 30 秒 |
+| [LongCat-AudioDiT-3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B) | 60 秒 |
+| [LongCat-AudioDiT-3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16) | 60 秒 |
+| [LongCat-AudioDiT-3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8) | 60 秒 |
 
-### 源代码
-- **原始仓库:** [meituan-longcat/LongCat-AudioDiT](https://github.com/meituan-longcat/LongCat-AudioDiT)
+- 初代声音克隆可选填录音原文。建议从 `steps=16`、`guidance_strength=4` 开始，纯文本用 `cfg`，克隆用 `apg`。
+- `dtype` 和 `attention` 建议先选 `auto`。克隆时若解析到 FP16，会自动改用 BF16 或 FP32。FP8 模型需保留 `fp8_scales.json`，加载时会还原为浮点权重。
+- 开启 `keep_model_loaded` 可在两次生成之间复用卸载到 CPU 的模型。关闭后，运行结束即清除插件缓存。
+- 插件已内置 [UMT5 分词器](https://huggingface.co/google/umt5-base)，可直接离线使用。模型目录或 `models/audiodit/umt5-base-tokenizer/` 中已有的完整分词器会优先使用。
 
----
+四个 AudioDiT2 模型均通过了 CPU 实测，可生成 24 kHz 语音。INT8 测试使用 CPU 逐层反量化，GPU 内核和动态显存管理仍待硬件验证。
 
-## 许可证
-
-MIT 许可证。详见 [LICENSE](LICENSE)。
+[初代工作流截图](example_workflows/LongCat-AudioDIT-TTS_example_workflow.png) · [AudioDiT 源码](https://github.com/meituan-longcat/LongCat-AudioDiT) · [AudioDiT2 源码](https://github.com/meituan-longcat/LongCat-AudioDiT2) · [MIT 许可证](LICENSE)
