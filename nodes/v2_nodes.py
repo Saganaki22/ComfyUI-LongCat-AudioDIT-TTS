@@ -49,12 +49,20 @@ class LongCatAudioDiT2Loader:
                     "tooltip": "Download only the selected missing .safetensors file from Hugging Face "
                                "(7.67 GB BF16 or 4.48 GB INT8). The tokenizer is included with the nodes.",
                 }),
-            }
+            },
+            "optional": {
+                "cuda_graphs": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Off uses ComfyUI's default memory management, including AIMDO. "
+                               "On keeps this model resident during inference on NVIDIA GPUs. "
+                               "Faster for NFT and repeated runs. New text or audio lengths need a new capture.",
+                }),
+            },
         }
 
-    def load(self, model, device, precision, download_if_missing=False):
+    def load(self, model, device, precision, download_if_missing=False, cuda_graphs=False):
         common.check_interrupt()
-        return (v2_loader.load_model(model, device, precision, download_if_missing),)
+        return (v2_loader.load_model(model, device, precision, download_if_missing, cuda_graphs),)
 
 
 def _prepare_reference(audio, transcript, seconds=0.0):

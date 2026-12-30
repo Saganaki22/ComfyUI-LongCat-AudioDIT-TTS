@@ -36,8 +36,9 @@ def _dynamic_enabled(device):
 
 
 class ManagedModel:
-    def __init__(self, model, device):
+    def __init__(self, model, device, *, graph=None):
         self.model = model
+        self.graph = graph
         self.device = torch.device(device)
         self.patcher = None
         if self.device.type == "cpu":
@@ -50,7 +51,11 @@ class ManagedModel:
             self.device = mm.get_torch_device()
         _castable_layers(model, ops.manual_cast)
         patcher = model_patcher.ModelPatcher
-        if _dynamic_enabled(self.device):
+        if graph is not None:
+            from .cuda_graphs import GraphModelPatcher
+
+            patcher = GraphModelPatcher
+        elif _dynamic_enabled(self.device):
             patcher = getattr(model_patcher, "ModelPatcherDynamic", patcher)
         self.patcher = patcher(model, load_device=self.device, offload_device=torch.device("cpu"))
         logger.info("LongCat %s uses %s on %s", type(model).__name__, patcher.__name__, self.device)
@@ -63,6 +68,11 @@ class ManagedModel:
             # Partial loading in the conventional patcher only visits leaf
             # modules. AdaLN and parametrized VAE biases live on parents.
             dynamic = getattr(self.patcher, "is_dynamic", lambda: False)()
+            if self.graph is not None:
+                # Respect ComfyUI's VRAM budget. Never capture pageable weights.
+                self.graph.set_resident(not dynamic and not getattr(self.model, "model_lowvram", False))
+                if not self.graph.resident:
+                    logger.warning("AudioDiT2 partially loaded. Running without CUDA graphs.")
             if getattr(self.model, "model_lowvram", False) and not dynamic:
                 for module in self.model.modules():
                     if not module._modules or hasattr(module, "comfy_cast_weights"):
@@ -75,6 +85,8 @@ class ManagedModel:
         return self.model
 
     def offload(self):
+        if self.graph is not None:
+            self.graph.set_resident(False)
         if self.patcher is not None:
             from comfy import model_management as mm
 

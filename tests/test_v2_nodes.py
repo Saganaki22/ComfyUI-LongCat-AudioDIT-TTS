@@ -42,9 +42,15 @@ def test_loader_offline_defaults(backend):
     assert inputs["device"][0] == ["auto", "cpu"]
     assert inputs["precision"][0] == ["auto", "bf16", "fp32"]
     assert inputs["download_if_missing"][1]["default"] is False
+    assert ui.LongCatAudioDiT2Loader.INPUT_TYPES()["optional"]["cuda_graphs"][1]["default"] is False
     assert ui.LongCatAudioDiT2Loader.RETURN_TYPES == ui.LongCatAudioDiT2TTS.INPUT_TYPES()["required"]["model"]
     assert ui.LongCatAudioDiT2Loader().load("test-model", "cpu", "fp32") == (backend.bundle,)
-    backend.load.assert_called_once_with("test-model", "cpu", "fp32", False)
+    backend.load.assert_called_once_with("test-model", "cpu", "fp32", False, False)
+
+
+def test_loader_graphs_do_not_change_download_setting(backend):
+    ui.LongCatAudioDiT2Loader().load("test-model", "cuda:0", "auto", False, cuda_graphs=True)
+    backend.load.assert_called_once_with("test-model", "cuda:0", "auto", False, True)
 
 
 def test_text_only_auto_duration(backend):

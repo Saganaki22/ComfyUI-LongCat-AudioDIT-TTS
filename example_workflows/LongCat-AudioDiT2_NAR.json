@@ -1,6 +1,6 @@
 {
   "id": "a43b79e8-ad6b-47f7-9f9e-e11f10bed7b1",
-  "revision": 0,
+  "revision": 1,
   "last_node_id": 5,
   "last_link_id": 2,
   "nodes": [
@@ -13,7 +13,7 @@
       ],
       "size": [
         470,
-        164
+        190
       ],
       "flags": {},
       "order": 0,
@@ -35,6 +35,7 @@
         "LongCat-AudioDiT2-NAR-3.5B-NFT-bf16",
         "auto",
         "auto",
+        false,
         false
       ],
       "color": "#214c50",
@@ -133,7 +134,7 @@
       ],
       "size": [
         470,
-        340
+        440
       ],
       "flags": {},
       "order": 3,
@@ -143,7 +144,7 @@
       "title": "Model setup",
       "properties": {},
       "widgets_values": [
-        "**First run**\n\nDownloads are off by default. Enable `download_if_missing` to fetch only the selected checkpoint from [Hugging Face](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main). BF16 is 7.67 GB and INT8 is 4.48 GB.\n\n**Manual setup**\n\nSave the file in `ComfyUI/models/audiodit2/` with its original name. The plugin includes the configuration and UMT5 tokenizer. Older `<model_name>/model.safetensors` folders also work."
+        "**First run**\n\nDownloads are off by default. Enable `download_if_missing` to fetch only the selected checkpoint from [Hugging Face](https://huggingface.co/drbaph/LongCat-AudioDiT2-NAR-ComfyUI/tree/main). BF16 is 7.67 GB and INT8 is 4.48 GB.\n\n**Manual setup**\n\nSave the file in `ComfyUI/models/audiodit2/` with its original name. The plugin includes the configuration and UMT5 tokenizer. Older `<model_name>/model.safetensors` folders also work.\n\n**CUDA graphs**\n\nLeave `cuda_graphs` off for ComfyUI's normal memory management and AIMDO. Turn it on if the model fits on your NVIDIA GPU. NFT and repeated runs benefit most. Changing the token or audio frame count requires a new capture."
       ],
       "color": "#214c50",
       "bgcolor": "#1a2428"

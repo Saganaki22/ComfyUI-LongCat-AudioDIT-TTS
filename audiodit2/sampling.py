@@ -1,5 +1,7 @@
 """NAR synthesis schedules adapted from Meituan LongCat-AudioDiT2 (MIT)."""
 
+from contextlib import nullcontext
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -26,6 +28,7 @@ class NARGenerator(nn.Module):
         super().__init__()
         hparams = config["hparams"]
         self.transformer = CrossDiT(hparams, operations)
+        self.step_graph = None
         self.distilled = config["family"] == "dmd"
         self.sigma = hparams.get("sigma", 0.0)
         self.distill_steps = hparams.get("dmdr", {}).get("dmd_distill_steps", 2)
@@ -39,22 +42,25 @@ class NARGenerator(nn.Module):
         prompt_mask = (frames < prompt.shape[1])[None, :, None]
         prompt = F.pad(prompt, (0, 0, 0, duration - prompt.shape[1]))
         sampler = self._dmdr if self.distilled else self._nft
-        return sampler(text, lengths, mask, text_mask, prompt, prompt_mask, rng, callback)
+        steps = (self.step_graph.session(self.transformer, text.device)
+                 if self.step_graph is not None else nullcontext(self.transformer))
+        with steps as step:
+            return sampler(step, text, lengths, mask, text_mask, prompt, prompt_mask, rng, callback)
 
-    def _dmdr(self, text, lengths, mask, text_mask, prompt, prompt_mask, rng, callback):
+    def _dmdr(self, step, text, lengths, mask, text_mask, prompt, prompt_mask, rng, callback):
         estimate = prompt
         for i in range(self.distill_steps):
             noise = torch.empty_like(estimate).normal_(generator=rng)
             time = text.new_full((text.shape[0],), i / self.distill_steps)
             t = time[:, None, None]
             x = (1 - (1 - self.sigma) * t) * noise + t * estimate
-            velocity = self.transformer(x, text, lengths, time, mask, text_mask, prompt)
+            velocity = step(x, text, lengths, time, mask, text_mask, prompt)
             estimate = torch.where(prompt_mask, prompt, x + (1 - t) * velocity)
             if callback is not None:
                 callback(i + 1, self.distill_steps)
         return estimate
 
-    def _nft(self, text, lengths, mask, text_mask, prompt, prompt_mask, rng, callback):
+    def _nft(self, step, text, lengths, mask, text_mask, prompt, prompt_mask, rng, callback):
         # torchdiffeq Euler over 16 time points makes 15 updates. Keep the
         # original grid and solver arithmetic without retaining the trajectory.
         state = torch.randn(prompt.shape, dtype=torch.float32, device=text.device, generator=rng)
@@ -66,9 +72,9 @@ class NARGenerator(nn.Module):
         for i, (t, end) in enumerate(zip(times[:-1], times[1:])):
             prompt_target = prompt_noise * (1 - t) + prompt * t
             x = torch.where(prompt_mask, prompt_target, state)
-            pred = self.transformer(x, text, lengths, t, mask, text_mask, prompt)
+            pred = step(x, text, lengths, t, mask, text_mask, prompt)
             masked = x.masked_fill(prompt_mask, 0.0)
-            null = self.transformer(masked, empty_text, lengths, t, mask, text_mask, empty_prompt)
+            null = step(masked, empty_text, lengths, t, mask, text_mask, empty_prompt)
             cond_sample = masked + (1 - t) * pred.masked_fill(prompt_mask, 0.0)
             null_sample = masked + (1 - t) * null.masked_fill(prompt_mask, 0.0)
             guided, momentum = _apg(cond_sample, null_sample, momentum)

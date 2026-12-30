@@ -1,5 +1,8 @@
 """Exercise both NAR samplers offline with real, tiny CPU modules."""
 
+from contextlib import contextmanager
+from unittest.mock import Mock
+
 import pytest
 import torch
 
@@ -67,6 +70,28 @@ def test_cpu_synthesis_is_seeded_and_isolated(family, updates, clone):
     assert torch.isfinite(output.waveform).all()
     assert torch.equal(output.waveform, repeat.waveform)
     assert not torch.equal(output.latent, other.latent)
+
+
+@pytest.mark.parametrize("family,passes", [("pretrained", 30), ("dmd", 2)])
+def test_only_transformer_is_replayed(family, passes):
+    model = LongCatAudioDiT2(tiny_config(family))
+    kwargs = dict(text="New line", tokenizer=tokenizer, target_seconds=0.002, seed=37,
+                  prompt_audio=torch.linspace(-1, 1, 29), prompt_text="Hi.")
+    expected = model.synthesize(**kwargs).waveform
+    observed = Mock(wraps=model.generator.transformer)
+
+    @contextmanager
+    def session(module, device):
+        assert module is model.generator.transformer and device.type == "cpu"
+        yield observed
+
+    model.generator.step_graph = Mock(session=session)
+    progress = Mock()
+    output = model.synthesize(**kwargs, callback=progress)
+    assert torch.equal(output.waveform, expected)
+    assert observed.call_count == passes
+    assert all(len(call.args) == 7 for call in observed.call_args_list)
+    assert progress.call_count == (2 if family == "dmd" else 15)
 
 
 def test_prompt_and_generated_audio_share_duration_budget():

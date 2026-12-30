@@ -183,7 +183,7 @@ def activate(bundle):
     return bundle.runtime.activate()
 
 
-def load_model(choice, device, precision, download_if_missing=False):
+def load_model(choice, device, precision, download_if_missing=False, cuda_graphs=False):
     from comfy import model_management as mm, utils
     from transformers import AutoTokenizer
 
@@ -205,4 +205,12 @@ def load_model(choice, device, precision, download_if_missing=False):
     state = utils.load_torch_file(str(path), safe_load=True)
     logger.info("Loading %s with %s compute on %s", choice, dtype, target)
     model = _load_weights(config, state, target, dtype, operations)
-    return NARBundle(ManagedModel(model, target), tokenizer)
+    if cuda_graphs:
+        from .cuda_graphs import StepGraph, supported
+
+        if supported(target):
+            model.generator.step_graph = StepGraph()
+        else:
+            logger.warning("CUDA graphs require NVIDIA CUDA and graph support enabled in ComfyUI. "
+                           "Using normal model management.")
+    return NARBundle(ManagedModel(model, target, graph=model.generator.step_graph), tokenizer)

@@ -401,7 +401,7 @@
         "Node name for S&R": "LoadAudio"
       },
       "widgets_values": [
-        "sample-1.mp3",
+        "",
         null,
         null
       ]
@@ -438,7 +438,7 @@
         "Node name for S&R": "LoadAudio"
       },
       "widgets_values": [
-        "sample-2.mp3",
+        "",
         null,
         null
       ]
@@ -572,7 +572,7 @@
         "Node name for S&R": "LoadAudio"
       },
       "widgets_values": [
-        "sample-1.mp3",
+        "",
         null,
         null
       ]
@@ -747,8 +747,8 @@
         false,
         0.4,
         "2",
-        "Want to level up your Python skills? Remember to use descriptive variable names, keep functions short, and test your code regularly. Good coding practices make debugging a breeze.",
-        "It's not about what we have or what we achieve, but about how we experience each moment. This is the most profound secret of life."
+        "",
+        ""
       ]
     },
     {
@@ -769,7 +769,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "# LongCat AudioDiT TTS\n\n  ## Auto-Download\n\n  **Models auto-download on first run** - no manual setup needed!\n\n  | Model | VRAM | Download Size |\n  |-------|------|---------------|\n  | LongCat-AudioDiT-3.5B-bf16 (recommended) | ~12GB | ~7GB |\n  | LongCat-AudioDiT-3.5B-fp8 | ~8-12GB | ~4GB |\n  | LongCat-AudioDiT-3.5B (fp32) | ~20GB | ~14GB |\n  ---\n\n  ## Manual Download\n\n  | File | Size | Link |\n  |------|------|------|\n  | LongCat-AudioDiT-3.5B-bf16 | ~7GB | [Download](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16) |\n  | LongCat-AudioDiT-3.5B-fp8 | ~4GB | [Download](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8) |\n  | LongCat-AudioDiT-3.5B (fp32) | ~14GB | [Download](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B) |\n\n  Place in `ComfyUI/models/audiodit/` as folder names: `LongCat-AudioDiT-3.5B-bf16`, `LongCat-AudioDiT-3.5B-fp8`, or `LongCat-AudioDiT-3.5B`\n\n  ---\n\n  ## FP8 model is dequantized to BF16 at load time using per-tensor scales from fp8_scales.json\n\n  ---\n\n  ## Nodes\n\n  | Node | Description |\n  |------|-------------|\n  | **LongCat AudioDiT TTS** | Basic text-to-speech synthesis |\n  | **LongCat AudioDiT Voice Clone TTS** | Clone voice from 3-15s reference audio |\n  | **LongCat AudioDiT Multi-Speaker TTS** | Multi-speaker dialogue with [speaker_N]: tags |\n\n  ---\n\n  ## Parameters\n\n  | Parameter | Default | Description |\n  |-----------|---------|-------------|\n  | steps | 16 | ODE Euler solver steps (4-64) |\n  | guidance_strength | 4.0 | CFG/APG guidance scale (0-10) |\n  | guidance_method | cfg / apg | cfg for TTS, apg for voice cloning |\n  | dtype | auto | auto, bf16, fp16, fp32 |\n  | attention | auto | auto, sdpa, sage_attention, flash_attention |\n  | keep_model_loaded | true | Cache model + auto-offload to CPU between runs |\n\n  ---\n\n  ## Voice Cloning\n\n  Connect reference audio (3-15 seconds recommended) to `prompt_audio` input. Providing `prompt_text` (transcript) improves quality significantly.\n\n  ---\n\n  ## Multi-Speaker\n\n  Use `[speaker_N]:` tags in text:\n  [speaker_1]: Hello, welcome to the show!\n  [speaker_2]: Thanks for having me!\n  [speaker_1]: Let's get started.\n\n  ---\n\n  ## Links\n\n  - Original [LongCat-AudioDiT](https://github.com/meituan-longcat/LongCat-AudioDiT)\n  - Models [3.5B](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B) / [3.5B-bf16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16) / [3.5B-fp8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8)\n  - Issues [Report Bug](https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS/issues)"
+        "# LongCat AudioDiT TTS\n\n## Start with text\n\nEnter new speech in the **TTS** group. Run its **Preview Audio** output alone to try the model without recordings.\n\n## Use your own recordings\n\nNo reference audio is included. Choose clear clips of 3–15 seconds with one speaker per clip. Put the exact words from each clip in its matching transcript field. Use the main `text` field for the new lines you want to hear.\n\n- **Voice Clone** — Select your clip in **Load Audio** and enter its transcript in `prompt_text`.\n- **Multi-Speaker** — Load separate clips for **Speaker_1** and **Speaker_2**. Enter the matching transcripts in `speaker_1_ref_text` and `speaker_2_ref_text`.\n\nThe optional transcription groups use Whisper nodes from ComfyUI-MTB. You can type the transcripts directly.\n\n## Dialogue format\n\nStart each turn on a new line.\n\n```text\n[speaker_1]: Hello, welcome to the show!\n[speaker_2]: Thanks for having me!\n```\n\n## Models\n\nThe first run downloads the selected AudioDiT model if missing. For manual installation, keep each model in its own folder under `ComfyUI/models/audiodit/`.\n\n- [1B FP32](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-1B)\n- [3.5B BF16](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16)\n- [3.5B FP8](https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8) — keep `fp8_scales.json` alongside the weights.\n- [3.5B FP32](https://huggingface.co/meituan-longcat/LongCat-AudioDiT-3.5B)\n\nThe reference and generated speech share a limit of 30 seconds per turn for 1B or 60 seconds for 3.5B.\n\n[AudioDiT source](https://github.com/meituan-longcat/LongCat-AudioDiT) · [Report a bug](https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS/issues)"
       ],
       "color": "#c09430",
       "bgcolor": "rgba(24,24,27,.9)"
@@ -810,7 +810,7 @@
       "widgets_values": [
         "LongCat-AudioDiT-3.5B-bf16",
         "The sun is shining brightly in the clear blue sky, the gentle breeze is blowing and birds are singing sweet melodies, the world is full of beauty and wonder waiting to be explored",
-        "Want to level up your Python skills? Remember to use descriptive variable names, keep functions short, and test your code regularly. Good coding practices make debugging a breeze.",
+        "",
         25,
         4,
         "apg",
