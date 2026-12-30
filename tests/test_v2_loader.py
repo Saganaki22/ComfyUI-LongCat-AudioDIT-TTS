@@ -136,17 +136,33 @@ def test_reject_swapped_schedules(tmp_path, monkeypatch, variant, family):
         loader._config(swapped)
 
 
-def test_requires_exact_layer_metadata(monkeypatch):
-    monkeypatch.setattr(convert_nar, "_projections", lambda: {"proj.weight": (3, 256)})
+@pytest.mark.parametrize("variant", ["dmdr", "nft"])
+def test_runtime_projection_shapes_match_converter(variant):
+    from longcat_plugin.audiodit2 import LongCatAudioDiT2
+
+    class Operations:
+        class Linear(torch.nn.Linear):
+            pass
+
+    with torch.device("meta"):
+        model = LongCatAudioDiT2(loader._config(variant), Operations)
+    targets = loader._projection_shapes(model, Operations)
+    assert len(targets) == 320
+    assert targets == convert_nar._projections()
+    assert loader._projection_shapes(model, None) == {}
+
+
+def test_requires_exact_layer_metadata():
+    targets = {"proj.weight": (3, 256)}
     state = {"proj.weight": torch.ones(3, 256, dtype=torch.int8),
              "proj.weight_scale": torch.ones(3, 1),
              "proj.comfy_quant": torch.tensor(list(convert_nar.MARKER), dtype=torch.uint8)}
-    loader._check_storage(state, True)
+    loader._check_storage(state, targets)
     with pytest.raises(ValueError):
-        loader._check_storage(state, False)
+        loader._check_storage(state, {})
     state["proj.weight_scale"][0] = float("nan")
     with pytest.raises(ValueError, match="scale"):
-        loader._check_storage(state, True)
+        loader._check_storage(state, targets)
     del state["proj.comfy_quant"]
     with pytest.raises(ValueError):
-        loader._check_storage(state, True)
+        loader._check_storage(state, targets)

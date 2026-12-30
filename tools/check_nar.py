@@ -13,6 +13,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--comfy", type=Path, required=True, help="ComfyUI source directory")
     parser.add_argument("--models", type=Path, required=True, help="Folder containing the converted weights")
+    parser.add_argument("--plugin", type=Path, default=Path(__file__).resolve().parents[1],
+                        help="Node directory to test, such as an extracted Registry package")
     parser.add_argument("--output", type=Path, help="Optional directory for preview WAV files")
     parser.add_argument("--model", action="append", help="Loader model name without .safetensors. Repeat as needed.")
     parser.add_argument("--precision", choices=("auto", "bf16", "fp32"), default="auto")
@@ -29,7 +31,8 @@ def main():
     from safetensors import safe_open
 
     torch.set_num_threads(2)
-    root = Path(__file__).resolve().parents[1]
+    root = options.plugin.resolve()
+    print(f"Testing node files in {root}", flush=True)
     spec = importlib.util.spec_from_file_location("longcat_plugin", root / "__init__.py")
     plugin = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = plugin

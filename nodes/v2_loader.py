@@ -126,10 +126,18 @@ def _operations(device, dtype):
     return ops.mixed_precision_ops(compute_dtype=dtype, disabled=disabled)
 
 
-def _check_storage(state, int8):
-    from ..tools.convert_nar import _projections
+def _projection_shapes(model, operations):
+    """Only DiT attention and feed-forward layers use the injected INT8 Linear."""
+    if operations is None:
+        return {}
+    return {
+        name + ".weight": (layer.out_features, layer.in_features)
+        for name, layer in model.named_modules()
+        if isinstance(layer, operations.Linear)
+    }
 
-    targets = _projections() if int8 else {}
+
+def _check_storage(state, targets):
     codes = {key for key, value in state.items() if value.dtype == torch.int8}
     markers = {key.removesuffix("comfy_quant") + "weight" for key in state if key.endswith(".comfy_quant")}
     if codes != targets.keys() or markers != codes:
@@ -151,9 +159,10 @@ def _check_storage(state, int8):
 def _load_weights(config, state, device, dtype, operations):
     from ..audiodit2 import LongCatAudioDiT2
 
-    _check_storage(state, operations is not None)
     with torch.device("meta"):
         model = LongCatAudioDiT2(config, operations)
+    # Validate against the actual model before allocating or assigning weights.
+    _check_storage(state, _projection_shapes(model, operations))
     # Scales always remain FP32. The VAE follows upstream's half-precision CUDA path.
     vae_dtype = torch.float16 if device.type == "cuda" and dtype == torch.bfloat16 else torch.float32
     for key, tensor in state.items():

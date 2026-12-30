@@ -10,7 +10,7 @@
     <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-bf16"><img src="https://img.shields.io/badge/AudioDiT%20v1-BF16-orange" alt="AudioDiT v1 BF16"></a>
     <a href="https://huggingface.co/drbaph/LongCat-AudioDiT-3.5B-fp8"><img src="https://img.shields.io/badge/AudioDiT%20v1-FP8-purple" alt="AudioDiT v1 FP8"></a>
     <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
-    <img src="https://img.shields.io/badge/version-0.2.2-blue" alt="Version">
+    <img src="https://img.shields.io/badge/version-0.2.3-blue" alt="Version">
   </p>
 </div>
 
@@ -19,7 +19,9 @@
 
 Generate English or Chinese speech as mono **24 kHz ComfyUI AUDIO**. Use [AudioDiT2 NAR 3.5B](https://github.com/meituan-longcat/LongCat-AudioDiT2) or the three original [AudioDiT](https://github.com/meituan-longcat/LongCat-AudioDiT) nodes. Existing workflows keep their node IDs.
 
-**New in v0.2.2** · Watch generation in the ComfyUI terminal. A persistent `tqdm` line shows sampling progress, elapsed seconds, estimated time remaining and speed. The final time includes decoding and excludes model loading. Dialogue uses one bar for the whole script. ComfyUI's progress display and cancellation still work.
+**New in v0.2.3** · The Registry package includes all six nodes, tokenizer, configurations and example workflows. Tests and developer tools stay in the GitHub source. AudioDiT2 now validates INT8 layers directly against the model. Existing checkpoints and workflows work without changes.
+
+**Terminal progress (v0.2.2)** · A persistent `tqdm` line shows sampling progress, elapsed seconds, estimated time remaining and speed. The final time includes decoding and excludes model loading. Dialogue uses one bar for the whole script. ComfyUI's progress display and cancellation still work.
 
 DMDR counts 2 updates per turn and NFT counts 15. Original AudioDiT uses the `steps` setting for time points, so the default 16 points give 15 Euler updates. Changing the progress display leaves the sampling schedules unchanged.
 
@@ -170,14 +172,16 @@ All four checkpoints generated 24 kHz speech on CPU and on an RTX 5090 with Comf
 
 For one 15-second voice-cloning request without graph replay, a CUDA trace at the Comfy Kitchen operator boundary recorded 640 INT8 ConvRot calls for DMDR and 9,600 for NFT. Both used group size 256. The default CPU path dequantized weights per layer.
 
-Use the ComfyUI Python environment. For a clone outside `custom_nodes`, set `COMFY_ROOT` to your ComfyUI source folder before running the tests. Pytest is only needed for development.
+### Developer tests
+
+Run these commands from a [GitHub source checkout](https://github.com/Saganaki22/ComfyUI-LongCat-AudioDIT-TTS) with the ComfyUI Python environment. The Registry installation omits `tests/` and `tools/`. For a clone outside `custom_nodes`, set `COMFY_ROOT` to your ComfyUI source folder before running the tests. Pytest is only needed for development.
 
 ```sh
 python -m pytest tests -q
 python tools/check_nar.py --comfy /path/to/ComfyUI --models /path/to/models/audiodit2 --output /path/to/previews
 ```
 
-The smoke test runs offline on CPU. Use `--load-only` to check weights without synthesizing, or `--model` with the filename minus `.safetensors` to test one checkpoint.
+The smoke test runs offline on CPU. Use `--plugin` to test a separate installation or extracted Registry package, `--load-only` to check weights without synthesizing, or `--model` with the filename minus `.safetensors` to test one checkpoint.
 
 ## Credits
 

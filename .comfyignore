@@ -1,0 +1,17 @@
+# Development and release tooling stays in the GitHub source checkout.
+/tests/
+/tools/
+/.github/
+/.gitattributes
+/.gitignore
+/.comfyignore
+
+# Local files are never part of a node installation.
+/.tracking
+/.pytest_cache/
+__pycache__/
+*.py[cod]
+/voice_samples/
+/checkpoints/
+*.safetensors
+*.safetensors.incomplete
